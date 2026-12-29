@@ -73,7 +73,7 @@ ORDERS = {
     "ORD-5006": {
         "customer_id": "CUST-1004",
         "status": "delivered",
-        "days_since_delivery": 3,
+        "days_since_delivery": 6,
         "days_late": 3,
         "shipping_fee_usd": 4.99,
         "items": [{"name": "water bottle", "price_usd": 18.00}],

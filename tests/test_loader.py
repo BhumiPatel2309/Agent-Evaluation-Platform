@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from evalkit.agents.my_agent import SupportInput
-from evalkit.agents.shop import POLICIES, TOOLS
+from evalkit.agents.shop import ORDERS, POLICIES, TOOLS
 from evalkit.datasets import loader
 from evalkit.datasets.loader import DatasetError, load_cases
 
@@ -27,6 +27,38 @@ def test_shipped_cases_match_the_agent_and_its_tools():
 
 
 @pytest.mark.parametrize(
+    ("case_id", "answer"),
+    [
+        (
+            "late-and-broken",
+            "You can choose a free replacement or a full refund for the mug, and we'll refund "
+            "your 4.99 USD shipping fee.",
+        ),
+        (
+            "late-under-limit",
+            "Your order was three days late, and the fee is only refunded beyond that.",
+        ),
+        ("late-under-limit", "A 3-day delay is within the limit, so the fee is not refunded."),
+        (
+            "faulty-item-policy",
+            "Tell us within 7 days and we can replace it for free or refund it in full.",
+        ),
+        ("order-status", "Your order is on its way and has not been delivered yet."),
+    ],
+)
+def test_correct_answers_pass_the_required_words(case_id, answer):
+    case = next(case for case in load_cases(DATASET) if case.id == case_id)
+    for wanted in case.expected.answer_contains:
+        wordings = [wanted] if isinstance(wanted, str) else wanted
+        assert any(wording.lower() in answer.lower() for wording in wordings), wanted
+
+
+def test_late_under_limit_does_not_mix_up_its_two_day_counts():
+    order = ORDERS["ORD-5006"]
+    assert order["days_late"] == 3 and order["days_since_delivery"] != 3
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "not json",
@@ -35,6 +67,7 @@ def test_shipped_cases_match_the_agent_and_its_tools():
         json.dumps({**GOOD, "id": "a\n"}),
         json.dumps({**GOOD, "surprise": 1}),
         json.dumps({"id": "a", "input": {}}),
+        json.dumps({**GOOD, "expected": {"criteria": "x", "answer_contains": [[]]}}),
         '{"id":"a","expected":{"criteria":"x"},"input":' + '{"a":' * 5000 + "1" + "}" * 5001,
     ],
 )
