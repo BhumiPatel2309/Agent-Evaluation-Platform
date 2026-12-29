@@ -8,18 +8,20 @@ from typing import Any
 
 import httpx2
 from google import genai
+from google.genai import client as genai_client
 from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evalkit.agents.base import AgentError, AgentOutput, ToolCall
 from evalkit.agents.shop import POLICIES, TOOLS, ToolError, run_tool
 
+API_URL = "https://generativelanguage.googleapis.com/"
 MODEL = "gemini-3.5-flash-lite"
 THINKING_LEVEL = types.ThinkingLevel.MEDIUM
 MAX_OUTPUT_TOKENS = 4096  # Includes the model's thinking.
 MAX_TURNS = 6
 MAX_TOOL_CALLS = 10
-TIMEOUT_MS = 30_000  # Per attempt.
+TIMEOUT_MS = 30_000  # Longest single wait on the network, not a limit on the whole request.
 MAX_ATTEMPTS = 3
 
 # USD per million tokens on the paid tier, checked 2026-12-29. Thinking is billed as output.
@@ -76,6 +78,8 @@ def _config() -> types.GenerateContentConfig:
             )
         ],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        # Otherwise the SDK can resend without limit inside one turn.
+        automatic_continuation=False,
     )
 
 
@@ -89,7 +93,13 @@ class SupportAgent:
         self._client = genai.Client(
             api_key=api_key,
             enterprise=False,
+            # Environment variables can otherwise turn on a recorder that prints the key.
+            debug_config=genai_client.DebugConfig(client_mode=None),
+            # Fixed address and no redirects, so the key only ever goes to Google.
             http_options=types.HttpOptions(
+                base_url=API_URL,
+                api_version="v1",
+                client_args={"follow_redirects": False},
                 timeout=TIMEOUT_MS,
                 retry_options=types.HttpRetryOptions(attempts=MAX_ATTEMPTS, max_delay=10.0),
                 httpx_client=http_client,

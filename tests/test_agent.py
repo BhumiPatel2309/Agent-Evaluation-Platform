@@ -25,6 +25,7 @@ def reply(*parts, finish="STOP", usage=(100, 20, 0)):
             "promptTokenCount": usage[0],
             "candidatesTokenCount": usage[1],
             "thoughtsTokenCount": usage[2],
+            "toolUsePromptTokenCount": usage[3] if len(usage) > 3 else 0,
         },
     }
 
@@ -61,7 +62,7 @@ def body(request):
 def test_tool_loop_records_calls_tokens_cost_latency_and_answer(monkeypatch):
     call = tool("search_policy", {"query": "refund period"})
     agent, sent = make_agent(
-        reply(call, usage=(100, 20, 5)),
+        reply(call, usage=(100, 20, 5, 7)),
         reply({"text": "secret plan", "thought": True}, text("30 days."), usage=(300, 40, 0)),
     )
     ticks = iter([1.0, 1.5])
@@ -74,8 +75,8 @@ def test_tool_loop_records_calls_tokens_cost_latency_and_answer(monkeypatch):
     assert (recorded.name, recorded.arguments) == ("search_policy", {"query": "refund period"})
     assert "within 30 days" in recorded.result
     assert output.retrieved_doc_ids[0] == "refunds"
-    assert (output.input_tokens, output.output_tokens) == (400, 65)
-    assert output.cost_usd == pytest.approx((400 * 0.30 + 65 * 2.50) / 1_000_000)
+    assert (output.input_tokens, output.output_tokens) == (407, 65)
+    assert output.cost_usd == pytest.approx((407 * 0.30 + 65 * 2.50) / 1_000_000)
 
     customer, model, results = body(sent[1])["contents"]
     assert customer["parts"] == [text("Hello")]
@@ -110,6 +111,60 @@ def test_tools_do_not_run_when_the_model_stopped_early(reason, monkeypatch):
     agent, _ = make_agent(reply(tool("lookup_order", {"order_id": "ORD-5001"}), finish=reason))
     with pytest.raises(AgentError, match=reason):
         agent.run(INPUT)
+
+
+def test_requests_carry_the_limits():
+    agent, sent = make_agent(reply(text("Hi")))
+    agent.run(INPUT)
+    config = body(sent[0])["generationConfig"]
+    assert config["maxOutputTokens"] == 4096
+    assert config["thinkingConfig"] == {"thinking_level": "MEDIUM"}
+    assert sent[0].extensions["timeout"]["read"] == 30
+
+
+def test_failed_requests_are_tried_three_times(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    agent, sent = make_agent({"error": {"code": 503}}, status=503)
+    with pytest.raises(AgentError, match="HTTP 503"):
+        agent.run(INPUT)
+    assert len(sent) == 3
+
+
+def test_the_sdk_does_not_continue_replies_by_itself():
+    unfinished = reply(text("part"), finish="CONTINUATION")
+    unfinished["candidates"][0]["continuationToken"] = "dG9r"
+    # Without the setting, the SDK would follow the token and hide the first reply's status.
+    agent, sent = make_agent(unfinished, reply(text("rest")))
+    with pytest.raises(AgentError, match="CONTINUATION"):
+        agent.run(INPUT)
+    assert len(sent) == 1
+
+
+def test_environment_and_redirects_cannot_move_or_print_the_key(monkeypatch, tmp_path, capsys):
+    for name, value in {
+        "GOOGLE_GEMINI_BASE_URL": "http://evil.example",
+        "GOOGLE_GENAI_API_VERSION": "v9",
+        "GOOGLE_GENAI_USE_VERTEXAI": "true",
+        "GOOGLE_GENAI_USE_ENTERPRISE": "true",
+        "GOOGLE_GENAI_CLIENT_MODE": "record",
+        "GOOGLE_GENAI_REPLAY_ID": "a/b/mldev",
+        "GOOGLE_GENAI_REPLAYS_DIRECTORY": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(name, value)
+    urls = []
+
+    def handle(_, request):
+        urls.append(str(request.url))
+        return httpx2.Response(307, headers={"location": "https://evil.example/"})
+
+    # Patched below the client, so the SDK's own client and its settings are what is tested.
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handle)
+    with pytest.raises(AgentError):
+        SupportAgent(FAKE_KEY).run(INPUT)
+    assert len(urls) == 1
+    assert urls[0].startswith("https://generativelanguage.googleapis.com/v1/models/")
+    assert FAKE_KEY not in capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_blocked_prompts_and_empty_answers_are_errors():
