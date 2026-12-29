@@ -1,7 +1,7 @@
 """Reads test cases from a JSONL file: one JSON object per line."""
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -17,7 +17,9 @@ class Expected(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     criteria: str = Field(min_length=1)
-    answer_contains: list[str] = []
+    # An inner list means any one of its wordings is enough.
+    answer_contains: list[str | Annotated[list[str], Field(min_length=1)]] = []
+    answer_excludes: list[str] = []
     required_tools: list[str] = []
     relevant_doc_ids: list[str] = []
 

@@ -48,6 +48,36 @@ ORDERS = {
             {"name": "tea towel", "price_usd": 9.00},
         ],
     },
+    "ORD-5003": {
+        "customer_id": "CUST-1003",
+        "status": "delivered",
+        "days_since_delivery": 45,
+        "days_late": 0,
+        "shipping_fee_usd": 4.99,
+        "items": [{"name": "backpack", "price_usd": 60.00}],
+    },
+    "ORD-5004": {
+        "customer_id": "CUST-1003",
+        "status": "shipped",
+        "shipping_fee_usd": 4.99,
+        "items": [{"name": "notebook", "price_usd": 8.00}],
+    },
+    "ORD-5005": {
+        "customer_id": "CUST-1004",
+        "status": "delivered",
+        "days_since_delivery": 10,
+        "days_late": 0,
+        "shipping_fee_usd": 4.99,
+        "items": [{"name": "headphones", "price_usd": 80.00}],
+    },
+    "ORD-5006": {
+        "customer_id": "CUST-1004",
+        "status": "delivered",
+        "days_since_delivery": 6,
+        "days_late": 3,
+        "shipping_fee_usd": 4.99,
+        "items": [{"name": "water bottle", "price_usd": 18.00}],
+    },
 }
 
 TOOLS: list[dict[str, Any]] = [
