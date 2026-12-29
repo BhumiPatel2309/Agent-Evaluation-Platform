@@ -18,6 +18,7 @@ class Expected(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     criteria: str = Field(min_length=1)
     answer_contains: list[str] = []
+    answer_excludes: list[str] = []
     required_tools: list[str] = []
     relevant_doc_ids: list[str] = []
 
