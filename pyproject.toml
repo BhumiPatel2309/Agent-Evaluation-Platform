@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evalkit"
+version = "0.1.0"
+description = "Runs a test set against an LLM agent and records what it did."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["google-genai==3.12.0", "httpx2==2.18.4", "pydantic==2.14.4"]
+
+[project.scripts]
+evalkit = "evalkit.cli:main"
+
+[dependency-groups]
+dev = [
+  "bandit==1.9.4",
+  "pip-audit==2.10.1",
+  "pre-commit==4.7.0",
+  "pytest==9.2.0",
+  "ruff==0.17.8",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["evalkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
