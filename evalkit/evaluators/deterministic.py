@@ -33,6 +33,7 @@ def _normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).lower()
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # Invisible characters.
     text = re.sub(r"[\u2010-\u2015]", "-", text)
+    text = re.sub(r"[\u2018\u2019]", "'", text)
     text = re.sub(r"[*_`\\]", "", text)  # Markdown marks can sit inside a word and hide it.
     text = _NUMBER_WORD.sub(_digits, " ".join(text.split()))
     return re.sub(r"\b(\d) hundred(?:(?: and)? (\d\d?)\b)?", _hundreds, text)
