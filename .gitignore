@@ -21,6 +21,7 @@ build/
 
 # Local data
 *.db
+*.db-*
 *.sqlite3
 
 # Node

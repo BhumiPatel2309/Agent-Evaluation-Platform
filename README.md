@@ -4,7 +4,7 @@ A tool that runs a test set against an LLM agent, scores every answer and tool c
 
 ## Status
 
-Phase 0. One command runs the target agent on one test case and prints what it did. Nothing is scored yet.
+Phase 1. One command asks the agent every question, scores the answers with code, saves the run, and says what failed and why. An AI judge can add a second opinion.
 
 ## Run one case
 
@@ -15,13 +15,40 @@ uv sync --locked
 uv run --env-file .env evalkit run-case datasets/support_v1.jsonl refund-period
 ```
 
+## Run the whole set
+
+```bash
+uv run --env-file .env evalkit run datasets/support_v1.jsonl --repeats 3 --judge
+uv run evalkit runs
+uv run evalkit show latest
+```
+
+- `--repeats` asks every question several times, because the same question can get different answers.
+- `--max-cost` (default 0.50 USD) stops new questions once that much is spent. Questions already in progress finish, so the total can end slightly higher.
+- `--workers` (default 4) is how many questions are asked at once.
+- `--per-minute` (default 15, the free limit) is the most requests sent to each model in a minute. A question needs two or three, so 60 answers take about 10 minutes. Raise it on a paid key.
+- `--judge` adds the AI judge.
+
+Runs are saved in `evalkit.db`, which Git ignores. Each run keeps its exact questions and the versions of the agent, the checks and the judge. The file holds full answers, so treat it as private.
+
+The command exits with 1 if the run stopped early or the API was unavailable for a question. Failing answers do not change the exit code.
+
+## How answers are scored
+
+- **Code checks decide.** They look for required words, forbidden words, and tools that must have worked. "Thirty days" counts as "30 days", and "7" does not match "17".
+- **Not scored** means the question has only written criteria, which code cannot check. It never counts as a pass.
+- **API errors** are listed apart and do not count for or against the agent.
+- **The AI judge only advises.** It is a different model from the agent, and its opinion never changes a result. It has not been compared with human labels yet, so do not rely on it.
+
+## Free keys
+
 On a free key, Google may use what you send to improve its products, and people may read it. Use invented data only.
 
 ## Three words to know
 
 - **Case:** one test question and what a good answer must include.
 - **Run:** one full round of asking the agent the questions.
-- **Result:** what the agent did on one case: its answer, tool calls, time, tokens and cost.
+- **Result:** what the agent did on one case: its answer, tool calls, time, tokens, cost and scores.
 
 ## The target agent
 
