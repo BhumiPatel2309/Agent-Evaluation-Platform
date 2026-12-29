@@ -68,6 +68,9 @@ def test_late_under_limit_does_not_mix_up_its_two_day_counts():
         json.dumps({**GOOD, "surprise": 1}),
         json.dumps({"id": "a", "input": {}}),
         json.dumps({**GOOD, "expected": {"criteria": "x", "answer_contains": [[]]}}),
+        json.dumps({**GOOD, "expected": {"criteria": "x", "answer_contains": [["30", ""]]}}),
+        json.dumps({**GOOD, "expected": {"criteria": "x", "answer_contains": ["**"]}}),
+        json.dumps({**GOOD, "expected": {"criteria": "x", "answer_excludes": [" "]}}),
         '{"id":"a","expected":{"criteria":"x"},"input":' + '{"a":' * 5000 + "1" + "}" * 5001,
     ],
 )

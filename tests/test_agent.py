@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 
-from evalkit import cli
+from evalkit import cli, gemini
 from evalkit.agents import my_agent, shop
-from evalkit.agents.base import AgentError
+from evalkit.agents.base import AgentError, ApiError
 from evalkit.agents.my_agent import SupportAgent
 
 DATASET = str(Path(__file__).parent.parent / "datasets" / "support_v1.jsonl")
@@ -150,7 +150,7 @@ def test_retries_wait_as_long_as_the_api_asks(status, error, headers, waits, mon
     assert slept == waits
     assert len(sent) == len(waits) + 1
     output = failure.value.output
-    assert (output.retries, output.retry_wait_ms) == (len(waits), sum(waits) * 1000)
+    assert (len(output.retry_reasons), output.wait_ms) == (len(waits), sum(waits) * 1000)
 
 
 def test_latency_leaves_out_retry_waits(monkeypatch):
@@ -165,12 +165,40 @@ def test_latency_leaves_out_retry_waits(monkeypatch):
             return httpx2.Response(503, json={})
         return httpx2.Response(200, json=reply(text("ok")))
 
-    monkeypatch.setattr(
-        my_agent, "time", SimpleNamespace(perf_counter=lambda: clock.now, sleep=sleep)
-    )
+    monkeypatch.setattr(my_agent, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    monkeypatch.setattr(gemini, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: clock.now))
     agent, sent = make_agent(handler=handler)
     output = agent.run(INPUT)
-    assert (output.latency_ms, output.retries, output.retry_wait_ms) == (500, 1, 1000)
+    assert (output.latency_ms, output.wait_ms) == (500, 1000)
+    assert output.retry_reasons == ["the API returned HTTP 503"]
+
+
+def test_requests_stay_under_the_limit_for_each_minute(monkeypatch):
+    clock = SimpleNamespace(now=100.0)
+    starts = []
+
+    def sleep(seconds):
+        clock.now += seconds
+
+    def handler(_):
+        starts.append(clock.now)
+        clock.now += 10
+        return httpx2.Response(200, json=reply(text("ok")))
+
+    monkeypatch.setattr(my_agent, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    monkeypatch.setattr(gemini, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: clock.now))
+    agent = SupportAgent(FAKE_KEY, httpx2.MockTransport(handler), per_minute=3)
+    outputs = [agent.run(INPUT) for _ in range(7)]
+    assert starts == [100, 110, 120, 161, 171, 181, 222]
+    # Trying again takes a place too.
+    clock.now, before = 1000.0, len(starts)
+    replies = iter([httpx2.Response(503, json={})] * 3)
+    flaky = SupportAgent(FAKE_KEY, httpx2.MockTransport(lambda _: next(replies)), per_minute=2)
+    with pytest.raises(ApiError):
+        flaky.run(INPUT)
+    assert clock.now >= 1061 and len(starts) == before
+    # Waiting for a place is recorded, but is not the agent being slow.
+    assert (outputs[3].wait_ms, outputs[3].latency_ms) == (31_000, 10_000)
 
 
 def test_the_sdk_does_not_continue_replies_by_itself():
@@ -226,9 +254,30 @@ def test_blocked_prompts_and_empty_answers_are_errors():
     agent, _ = make_agent({"promptFeedback": {"blockReason": "SAFETY"}})
     with pytest.raises(AgentError, match="blocked"):
         agent.run(INPUT)
+    agent, _ = make_agent({})  # Nothing at all, which is not the agent's doing.
+    with pytest.raises(ApiError, match="empty reply"):
+        agent.run(INPUT)
     agent, _ = make_agent(reply(text(" ")))
     with pytest.raises(AgentError, match="empty"):
         agent.run(INPUT)
+
+
+def test_a_reply_without_usage_marks_the_cost_as_unknown():
+    silent = reply(text("Hi"))
+    del silent["usageMetadata"]
+    agent, _ = make_agent(silent)
+    assert agent.run(INPUT).cost_is_complete is False
+
+
+def test_only_api_trouble_is_an_api_error(monkeypatch):
+    monkeypatch.setattr(gemini, "MAX_ATTEMPTS", 1)
+    agent, _ = make_agent({}, status=503)
+    with pytest.raises(ApiError):
+        agent.run(INPUT)
+    agent, _ = make_agent(reply(text("Hi"), finish="MAX_TOKENS"))
+    with pytest.raises(AgentError) as error:
+        agent.run(INPUT)
+    assert not isinstance(error.value, ApiError)
 
 
 def test_endless_tool_use_is_stopped():
@@ -266,7 +315,7 @@ def test_bad_input_is_rejected_before_any_request(bad):
 
 @pytest.mark.parametrize("status", [400, 401, 429, 500])
 def test_api_errors_do_not_leak_details(status, monkeypatch):
-    monkeypatch.setattr(my_agent, "MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(gemini, "MAX_ATTEMPTS", 1)
     agent, _ = make_agent({"error": {"code": status, "message": f"bad {FAKE_KEY}"}}, status=status)
     with pytest.raises(AgentError, match=f"HTTP {status}$") as error:
         agent.run(INPUT)
@@ -286,10 +335,11 @@ def _raise(error):
     ],
 )
 def test_network_problems_give_a_clear_error(handler, message, monkeypatch):
-    monkeypatch.setattr(my_agent, "MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(gemini, "MAX_ATTEMPTS", 1)
     agent, _ = make_agent(handler=handler)
-    with pytest.raises(AgentError, match=message):
+    with pytest.raises(ApiError, match=message) as error:
         agent.run(INPUT)
+    assert error.value.output.cost_is_complete == (message != "timed out")
 
 
 @pytest.mark.parametrize("key", [None, ""])
@@ -303,7 +353,7 @@ def test_only_the_gemini_variable_is_used_for_the_key(key, monkeypatch):
 
 
 def test_version_changes_with_any_edit_but_not_with_line_endings(monkeypatch, tmp_path):
-    assert {path.name for path in my_agent.SOURCES} == {"my_agent.py", "shop.py"}
+    assert {path.name for path in my_agent.SOURCES} == {"my_agent.py", "shop.py", "gemini.py"}
     original = Path(shop.__file__).read_text(encoding="utf-8")
     copy = tmp_path / "shop.py"
     monkeypatch.setattr(my_agent, "SOURCES", [copy])
