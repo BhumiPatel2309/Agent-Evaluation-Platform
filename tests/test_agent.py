@@ -190,6 +190,13 @@ def test_requests_stay_under_the_limit_for_each_minute(monkeypatch):
     agent = SupportAgent(FAKE_KEY, httpx2.MockTransport(handler), per_minute=3)
     outputs = [agent.run(INPUT) for _ in range(7)]
     assert starts == [100, 110, 120, 161, 171, 181, 222]
+    # Trying again takes a place too.
+    clock.now, before = 1000.0, len(starts)
+    replies = iter([httpx2.Response(503, json={})] * 3)
+    flaky = SupportAgent(FAKE_KEY, httpx2.MockTransport(lambda _: next(replies)), per_minute=2)
+    with pytest.raises(ApiError):
+        flaky.run(INPUT)
+    assert clock.now >= 1061 and len(starts) == before
     # Waiting for a place is recorded, but is not the agent being slow.
     assert (outputs[3].wait_ms, outputs[3].latency_ms) == (31_000, 10_000)
 
@@ -246,6 +253,9 @@ def test_a_broken_sdk_setup_gives_a_clear_error(name, value, monkeypatch):
 def test_blocked_prompts_and_empty_answers_are_errors():
     agent, _ = make_agent({"promptFeedback": {"blockReason": "SAFETY"}})
     with pytest.raises(AgentError, match="blocked"):
+        agent.run(INPUT)
+    agent, _ = make_agent({})  # Nothing at all, which is not the agent's doing.
+    with pytest.raises(ApiError, match="empty reply"):
         agent.run(INPUT)
     agent, _ = make_agent(reply(text(" ")))
     with pytest.raises(AgentError, match="empty"):
@@ -327,8 +337,9 @@ def _raise(error):
 def test_network_problems_give_a_clear_error(handler, message, monkeypatch):
     monkeypatch.setattr(gemini, "MAX_ATTEMPTS", 1)
     agent, _ = make_agent(handler=handler)
-    with pytest.raises(AgentError, match=message):
+    with pytest.raises(ApiError, match=message) as error:
         agent.run(INPUT)
+    assert error.value.output.cost_is_complete == (message != "timed out")
 
 
 @pytest.mark.parametrize("key", [None, ""])

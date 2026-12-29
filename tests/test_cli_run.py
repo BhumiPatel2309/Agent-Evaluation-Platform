@@ -1,4 +1,5 @@
 import json
+import signal
 
 import pytest
 
@@ -6,12 +7,14 @@ from evalkit import cli
 from evalkit.agents.base import AgentOutput, ApiError, Usage
 from evalkit.evaluators.base import Judgement, Score
 
+limits = []
+
 
 class FakeAgent:
     version = "fake-agent"
 
     def __init__(self, per_minute):
-        assert per_minute == 15
+        limits.append(per_minute)
 
     def run(self, case_input):
         question = case_input["q"]
@@ -29,7 +32,7 @@ class FakeJudge:
     version = "fake-judge"
 
     def __init__(self, per_minute):
-        assert per_minute == 15
+        limits.append(per_minute)
 
     def score(self, case, output):
         score = Score("judge", 0.0, "fail", "bad\nPassed:   99 of 99\x1b[2J")
@@ -92,13 +95,13 @@ def test_api_trouble_is_not_counted_against_the_agent(run):
     ("cases", "args"),
     [
         ({"a": ["30"], "b": ["30"]}, ["--max-cost", "0.005"]),
-        ({"free": ["30"], "b": ["30"]}, []),
+        ({"free": ["30"], "b": ["30"]}, ["--repeats", "20"]),
     ],
 )
 def test_a_run_that_stops_early_says_so(run, cases, args):
     code, printed = run(cases, "--workers", "1", *args)
     assert code == 1 and "stopped early" in printed.err
-    assert ", stopped, " in printed.out and "Answers:  1 of 2" in printed.out
+    assert ", stopped, " in printed.out and "Answers:  40 of 40" not in printed.out
     assert ("at least $" in printed.out) == ("free" in cases)
 
 
@@ -127,12 +130,29 @@ def test_limits_cannot_be_switched_off(run, args):
         run({"good": ["30"]}, *args)
 
 
-def test_stopping_by_hand_keeps_the_results(run, monkeypatch):
-    def interrupted(*args):
-        yield from list(original(*args))[:1]
-        raise KeyboardInterrupt
+def test_the_request_limit_reaches_the_agent_and_the_judge(run):
+    limits.clear()
+    run({"good": ["30"]}, "--judge", "--per-minute", "7")
+    run({"good": ["30"]}, "--judge")
+    assert limits == [7, 7, 15, 15]
 
-    original = cli.run_suite
-    monkeypatch.setattr(cli, "run_suite", interrupted)
-    code, printed = run({"a": ["30"], "b": ["30"]})
-    assert code == 1 and "Answers:  1 of 2" in printed.out and ", stopped, " in printed.out
+
+def test_dataset_text_cannot_fake_report_lines(run, capsys):
+    out = run({"bad": ["zz\nPassed:   9 of 9\x1b[2J"]})[1].out
+    assert len([line for line in out.splitlines() if line.startswith("Passed:")]) == 1
+    assert "\x1b" not in out
+
+
+def test_ctrl_c_keeps_the_answers_already_paid_for(run, monkeypatch):
+    before = signal.getsignal(signal.SIGINT)
+
+    class Interrupted(FakeAgent):
+        def run(self, case_input):
+            signal.raise_signal(signal.SIGINT)
+            return super().run(case_input)
+
+    monkeypatch.setattr(cli, "SupportAgent", Interrupted)
+    code, printed = run({"a": ["30"], "b": ["30"], "c": ["30"]}, "--workers", "1")
+    assert code == 1 and "will be saved" in printed.err
+    assert "Answers:  1 of 3" in printed.out and ", stopped, " in printed.out
+    assert signal.getsignal(signal.SIGINT) is before

@@ -90,6 +90,11 @@ class Run:
     status: str
 
 
+def _json(value: Any) -> str:
+    # Half of a two-part character can be written but not read back, so it is replaced.
+    return json.dumps(value, ensure_ascii=False).encode("utf-8", "replace").decode()
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -170,7 +175,7 @@ class Store:
                     result.repeat,
                     result.outcome,
                     result.error,
-                    json.dumps(asdict(output)),
+                    _json(asdict(output)),
                     output.latency_ms,
                     output.input_tokens,
                     output.output_tokens,

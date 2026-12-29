@@ -120,7 +120,9 @@ class Gemini:
             ) / 1_000_000
 
         if not response.candidates:
-            raise AgentError("the API blocked the prompt or returned nothing")
+            if response.prompt_feedback and response.prompt_feedback.block_reason:
+                raise AgentError("the API blocked the prompt")
+            raise ApiError("the API returned an empty reply")
         candidate = response.candidates[0]
         # A turn is only complete, and its tool calls safe to run, after a normal stop.
         if candidate.finish_reason != types.FinishReason.STOP:
@@ -149,6 +151,7 @@ class Gemini:
                 delay = max(delay, _server_delay(error))
             except httpx2.TimeoutException:
                 failure = ApiError("the API request timed out")
+                usage.cost_is_complete = False  # Google may have done the work and charged for it.
             except httpx2.HTTPError:
                 failure = ApiError("could not connect to the API")
             except ValueError:

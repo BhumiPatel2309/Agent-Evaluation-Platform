@@ -1,8 +1,11 @@
 """Command line entry point."""
 
 import argparse
+import signal
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from evalkit.agents.base import AgentError
@@ -15,6 +18,24 @@ from evalkit.gemini import DEFAULT_PER_MINUTE
 from evalkit.report import case_report, pass_rate, printable, run_report
 from evalkit.runner.runner import API_ERROR, run_suite
 from evalkit.storage.db import StorageError, Store
+
+
+@contextmanager
+def _stop_on_interrupt() -> Iterator[threading.Event]:
+    """The first Ctrl+C asks the run to finish what it started. A second one quits at once."""
+    stop = threading.Event()
+    before = signal.getsignal(signal.SIGINT)
+
+    def ask(*_: object) -> None:
+        stop.set()
+        signal.signal(signal.SIGINT, before)
+        print("stopping, the answers in progress will be saved", file=sys.stderr)
+
+    signal.signal(signal.SIGINT, ask)
+    try:
+        yield stop
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def _between(kind: type, low: float, high: float) -> Callable[[str], float]:
@@ -103,14 +124,17 @@ def _run(args: argparse.Namespace) -> int:
         run_id = store.start_run(args.dataset.name, cases, agent.version, config)
         results, status = [], "stopped"
         try:
-            for result in run_suite(agent, cases, args.repeats, args.workers, args.max_cost, judge):
-                store.add_result(run_id, result)
-                results.append(result)
-                print(f"{len(results)}/{planned} {result.case_id}: {result.outcome}", flush=True)
+            with _stop_on_interrupt() as stop:
+                for result in run_suite(
+                    agent, cases, args.repeats, args.workers, args.max_cost, judge, stop
+                ):
+                    store.add_result(run_id, result)
+                    results.append(result)
+                    print(
+                        f"{len(results)}/{planned} {result.case_id}: {result.outcome}", flush=True
+                    )
             if len(results) == planned:
                 status = "finished"
-        except KeyboardInterrupt:
-            print("stopped, the results so far are saved", file=sys.stderr)
         finally:
             store.finish_run(run_id, status)
         # Read back from the file, so what you see is what was saved.
@@ -153,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     except (DatasetError, AgentError, StorageError) as error:
         print(printable(f"error: {error}"), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("stopped", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

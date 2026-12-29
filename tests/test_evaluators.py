@@ -34,6 +34,12 @@ def labels(answer, tool_calls=(), **expected):
         ("order", "Your ORDER number?", True),
         ("order", "Your or\u200bder number?", True),
         ("a.c", "abc", False),
+        ("30", "_thirty_ days", True),
+        ("search_policy", "I use search\\_policy.", True),
+        ("search_policy", "I use `search`_policy.", True),
+        ("7", "seven hundred days", False),
+        ("30", "one hundred and thirty days", False),
+        ("130", "one hundred and thirty days", True),
     ],
 )
 def test_wording_is_found_however_it_is_written(wanted, answer, found):
@@ -53,6 +59,8 @@ def test_forbidden_words_fail_the_answer():
     wanted = {"answer_excludes": ["mug", "towel"]}
     assert labels("Not found.", **wanted) == [("forbidden_words", "pass", "ok")]
     assert labels("A Mug!", **wanted) == [("forbidden_words", "fail", "contains mug")]
+    leak = labels("I have search\\_policy", answer_excludes=["search_policy"])
+    assert leak == [("forbidden_words", "fail", "contains search_policy")]
 
 
 def test_required_tools_must_have_worked():

@@ -63,6 +63,13 @@ def test_results_survive_closing_the_file_and_runs_do_not_mix(tmp_path):
     store.close()
 
 
+def test_a_broken_character_does_not_make_the_file_unreadable(store):
+    run_id = store.start_run("d.jsonl", CASES, "agent-1", CONFIG)
+    broken = AgentOutput(final_answer="hi \ud83d", tool_calls=[ToolCall("\ud83d", {"a": "\ud83d"})])
+    store.add_result(run_id, Result("a", 0, "pass", broken))
+    assert store.results(run_id)[0].output.final_answer == "hi ?"
+
+
 def test_the_dataset_version_follows_the_questions():
     changed = CASES[0].model_copy(update={"input": {"q": "new"}})
     assert content_hash(CASES) == content_hash([CASES[0].model_copy()])

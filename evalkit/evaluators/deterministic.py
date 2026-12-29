@@ -24,12 +24,18 @@ def _digits(match: re.Match[str]) -> str:
     return str((_TENS.index(tens) + 2) * 10 + (_SMALL.index(unit) if unit else 0))
 
 
+def _hundreds(match: re.Match[str]) -> str:
+    return str(int(match[1]) * 100 + int(match[2] or 0))
+
+
 def _normalise(text: str) -> str:
     """Make different ways of writing the same thing equal, such as "Thirty days" and "30 days"."""
     text = unicodedata.normalize("NFKC", text).lower()
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # Invisible characters.
-    text = re.sub(r"[\u2010-\u2015]", "-", text).replace("*", "")
-    return _NUMBER_WORD.sub(_digits, " ".join(text.split()))
+    text = re.sub(r"[\u2010-\u2015]", "-", text)
+    text = re.sub(r"[*_`\\]", "", text)  # Markdown marks can sit inside a word and hide it.
+    text = _NUMBER_WORD.sub(_digits, " ".join(text.split()))
+    return re.sub(r"\b(\d) hundred(?:(?: and)? (\d\d?)\b)?", _hundreds, text)
 
 
 def _contains(text: str, wording: str) -> bool:

@@ -1,5 +1,6 @@
 """Asks the agent every question and scores the answers, within a spending limit."""
 
+import threading
 from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from evalkit.evaluators.deterministic import check
 PASS = "pass"  # noqa: S105 # nosec
 FAIL = "fail"
 API_ERROR = "api_error"  # The API was unavailable, which says nothing about the agent.
+MAX_UNKNOWN_COSTS = 3
 NOT_SCORED = "not_scored"  # No code check applies, so this is never counted as a pass.
 
 
@@ -57,28 +59,42 @@ def run_suite(
     workers: int,
     max_cost_usd: float,
     judge: Judge | None = None,
+    stop: threading.Event | None = None,
 ) -> Iterator[Result]:
-    """Yield results as they finish. Yields fewer than asked for if the limit is reached.
+    """Yield results as they finish. Yields fewer if the limit is reached or stop is set.
 
-    Work already in progress is finished, so the total can end slightly over the limit.
+    Answers in progress are already being paid for, so they are always finished and yielded.
+    That means the total can end slightly over the limit.
     """
     jobs = iter([(case, repeat) for repeat in range(repeats) for case in cases])
     running: set[Future[Result]] = set()
-    spent, can_track_cost = 0.0, True
+    spent, unknown_costs = 0.0, 0
+    crash: BaseException | None = None
     with ThreadPoolExecutor(workers) as pool:
         while True:
-            while len(running) < workers and can_track_cost and spent < max_cost_usd:
+            while (
+                len(running) < workers
+                and spent < max_cost_usd
+                # When costs keep going missing, the spending limit means nothing.
+                and unknown_costs < MAX_UNKNOWN_COSTS
+                and crash is None
+                and not (stop and stop.is_set())
+            ):
                 job = next(jobs, None)
                 if job is None:
                     break
                 running.add(pool.submit(run_case, agent, judge, *job))
             if not running:
+                if crash:
+                    raise crash
                 return
             done, running = wait(running, return_when=FIRST_COMPLETED)
             for future in done:
+                if error := future.exception():
+                    crash = crash or error
+                    continue
                 result = future.result()
                 used = [result.output] + ([result.judgement.usage] if result.judgement else [])
                 spent += sum(usage.cost_usd for usage in used)
-                # Without a known cost the limit means nothing, so nothing new is started.
-                can_track_cost &= all(usage.cost_is_complete for usage in used)
+                unknown_costs += not all(usage.cost_is_complete for usage in used)
                 yield result

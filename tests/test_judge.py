@@ -5,8 +5,10 @@ import json
 import httpx2
 import pytest
 
+from evalkit import gemini
 from evalkit.agents.base import AgentOutput, ToolCall
 from evalkit.agents.my_agent import MODEL as AGENT_MODEL
+from evalkit.agents.my_agent import SupportAgent
 from evalkit.datasets.loader import Case
 from evalkit.evaluators import judge as judge_module
 from evalkit.evaluators.judge import GeminiJudge
@@ -81,6 +83,14 @@ def test_the_answer_is_sent_as_material_and_never_as_instructions():
     assert "tools" not in body
     assert body["generationConfig"]["responseMimeType"] == "application/json"
     assert judge_module.MODEL in str(request.url) and judge_module.MODEL != AGENT_MODEL
+
+
+def test_the_request_limit_reaches_the_connection(monkeypatch):
+    seen = []
+    monkeypatch.setattr(gemini, "RateLimiter", seen.append)
+    for made in (GeminiJudge, SupportAgent):
+        made("test-key-not-real", per_minute=7)
+    assert seen == [7, 7]
 
 
 def test_long_reasons_are_cut():

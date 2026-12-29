@@ -24,7 +24,7 @@ uv run evalkit show latest
 ```
 
 - `--repeats` asks every question several times, because the same question can get different answers.
-- `--max-cost` (default 0.50 USD) stops new questions once that much is spent. Questions already in progress finish, so the total can end slightly higher.
+- `--max-cost` (default 0.50 USD) stops new questions once that much is spent. Questions already in progress finish, so the total can end slightly higher. A run also stops if the cost of three answers is unknown. Ctrl+C stops it too, and saves the answers in progress.
 - `--workers` (default 4) is how many questions are asked at once.
 - `--per-minute` (default 15, the free limit) is the most requests sent to each model in a minute. A question needs two or three, so 60 answers take about 10 minutes. Raise it on a paid key.
 - `--judge` adds the AI judge.

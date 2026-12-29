@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -34,11 +35,14 @@ class FakeAgent:
 class FakeJudge:
     version = "fake"
 
-    def __init__(self, label="fail", cost=0.0):
-        self.label, self.cost = label, cost
+    def __init__(self, label="fail", cost=0.0, complete=True):
+        self.label, self.cost, self.complete = label, cost, complete
 
     def score(self, case, output):
-        return Judgement(Score("judge", 0.0, self.label, "because"), Usage(cost_usd=self.cost))
+        return Judgement(
+            Score("judge", 0.0, self.label, "because"),
+            Usage(cost_usd=self.cost, cost_is_complete=self.complete),
+        )
 
 
 def run(agent, repeats=1, workers=1, max_cost=1.0, judge=None, cases=CASES):
@@ -89,8 +93,41 @@ def test_nothing_new_starts_once_the_money_is_spent():
     assert len(run(FakeAgent(cost=0.5, error=AgentError("x")), repeats=5)) == 2
 
 
-def test_an_unknown_cost_stops_the_run():
-    assert len(run(FakeAgent(complete=False), repeats=5)) == 1
+def test_unknown_costs_stop_the_run():
+    assert len(run(FakeAgent(complete=False), repeats=5)) == 3
+    assert len(run(FakeAgent(), repeats=5, judge=FakeJudge(complete=False))) == 3
+
+
+def test_stopping_starts_nothing_new_but_keeps_answers_in_progress():
+    stop = threading.Event()
+    both_started = threading.Barrier(2, timeout=5)
+
+    class Stopped(FakeAgent):
+        def run(self, case_input):
+            both_started.wait()
+            stop.set()
+            return super().run(case_input)
+
+    agent = Stopped()
+    assert len(list(run_suite(agent, CASES, 5, 2, 1.0, None, stop))) == 2
+
+
+def test_a_crash_does_not_lose_the_other_answers():
+    both_started = threading.Barrier(2, timeout=5)
+
+    class Crashing(FakeAgent):
+        def run(self, case_input):
+            both_started.wait()
+            if case_input["n"] == "a":
+                raise TypeError("a bug")
+            time.sleep(0.3)  # Still working when the other one crashes.
+            return super().run(case_input)
+
+    kept = []
+    with pytest.raises(TypeError, match="a bug"):
+        for result in run_suite(Crashing(), CASES, 1, 2, 1.0):
+            kept.append(result.case_id)
+    assert kept == ["b"]
 
 
 def test_cases_run_at_the_same_time_up_to_the_limit():
