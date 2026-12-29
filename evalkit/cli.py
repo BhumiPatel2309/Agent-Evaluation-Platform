@@ -18,12 +18,18 @@ def printable(text: str) -> str:
 
 
 def _report(case_id: str, version: str, output: AgentOutput) -> str:
-    lines = [f"Case:    {case_id}", f"Agent:   {version}", "", output.final_answer, ""]
+    # Every answer line is marked, so an answer can't pass itself off as part of the report.
+    answer = [f"  | {line}" for line in output.final_answer.split("\n")]
+    lines = [f"Case:    {case_id}", f"Agent:   {version}", "Answer:"]
+    lines += answer if output.final_answer else ["  (none)"]
     lines.append(f"Tool calls ({len(output.tool_calls)}):")
-    lines += [f"  {call.name} {json.dumps(call.arguments)}" for call in output.tool_calls]
+    for call in output.tool_calls:
+        failed = f" FAILED: {call.error}" if call.error else ""
+        lines.append(f"  {json.dumps(call.name)} {json.dumps(call.arguments)}{failed}")
     lines += [
         f"Policies found: {', '.join(output.retrieved_doc_ids) or 'none'}",
         f"Latency: {output.latency_ms} ms",
+        f"Retries: {output.retries}, waited {output.retry_wait_ms} ms",
         f"Tokens:  {output.input_tokens} in, {output.output_tokens} out",
         f"Cost:    ${output.cost_usd:.6f}",
     ]
@@ -49,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
         output = agent.run(case.input)
     except (DatasetError, AgentError) as error:
         print(printable(f"error: {error}"), file=sys.stderr)
+        if isinstance(error, AgentError) and error.output is not None:
+            print(_report(case.id, agent.version, error.output))
         return 1
     print(_report(case.id, agent.version, output))
     return 0

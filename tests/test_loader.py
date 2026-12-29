@@ -43,6 +43,12 @@ def test_bad_lines_are_rejected_with_a_line_number(tmp_path, line):
         load_cases(write(tmp_path, json.dumps({**GOOD, "id": "first"}), line))
 
 
+def test_a_byte_order_mark_is_accepted(tmp_path):
+    path = tmp_path / "cases.jsonl"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps(GOOD).encode())
+    assert [case.id for case in load_cases(path)] == ["a"]
+
+
 def test_errors_do_not_repeat_file_content(tmp_path):
     with pytest.raises(DatasetError) as error:
         load_cases(write(tmp_path, "PRIVATE-VALUE"))

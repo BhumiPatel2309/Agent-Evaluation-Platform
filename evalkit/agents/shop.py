@@ -20,6 +20,14 @@ POLICIES = {
     "shipping": "Shipping. Standard shipping takes 3 to 5 working days and costs 4.99 USD.",
 }
 
+# Other words customers use for each policy.
+KEYWORDS = {
+    "refunds": "return money back exchange cancel",
+    "damaged-items": "defective cracked smashed exchange replace",
+    "late-delivery": "delayed overdue slow",
+    "shipping": "deliver delivery postage price",
+}
+
 ORDERS = {
     "ORD-5001": {
         "customer_id": "CUST-1001",
@@ -82,11 +90,22 @@ class _SearchPolicyArgs(BaseModel):
     query: str = Field(min_length=1, max_length=300)
 
 
-_STOP_WORDS = {"a", "an", "and", "for", "in", "is", "of", "on", "or", "the", "to", "what"}
+_STOP_WORDS = set(
+    "a an and are can do does for how i if in is it my of on or policies policy the to what you "
+    "your".split()
+)
+
+
+def _stem(word: str) -> str:
+    """Drop common endings, so "returns", "returned" and "returning" all match "return"."""
+    stem = re.sub(r"(ing|ed|es|s|e)$", "", word)
+    if len(stem) < 3:
+        return word
+    return re.sub(r"([^aeiouls])\1$", r"\1", stem)
 
 
 def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z]+", text.lower())) - _STOP_WORDS
+    return {_stem(w) for w in re.findall(r"[a-z]+", text.lower()) if w not in _STOP_WORDS}
 
 
 def _lookup_order(args: _LookupOrderArgs, customer_id: str) -> str:
@@ -101,7 +120,10 @@ def _lookup_order(args: _LookupOrderArgs, customer_id: str) -> str:
 
 def _search_policy(args: _SearchPolicyArgs) -> tuple[str, list[str]]:
     query = _words(args.query)
-    scores = {doc_id: len(query & _words(f"{doc_id} {text}")) for doc_id, text in POLICIES.items()}
+    scores = {
+        doc_id: len(query & _words(f"{doc_id} {text} {KEYWORDS[doc_id]}"))
+        for doc_id, text in POLICIES.items()
+    }
     ranked = sorted((d for d in scores if scores[d] > 0), key=lambda d: (-scores[d], d))[:2]
     return json.dumps([{"doc_id": d, "text": POLICIES[d]} for d in ranked]), ranked
 

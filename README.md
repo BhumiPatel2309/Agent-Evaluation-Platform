@@ -29,7 +29,7 @@ A support assistant for a made-up shop. All its data is invented. It treats cust
 
 - Its tools only read data. It cannot issue refunds or change anything.
 - The signed-in customer comes from the case, never from the model, so it cannot open another customer's order.
-- The API key is only ever sent to Google's Gemini address. Environment variables and redirects cannot change that.
+- The API key is only ever sent to Google's Gemini address. Redirects, and proxy or certificate settings in environment variables, cannot change that. This also means it does not work through a proxy.
 - Message size, turns, tool calls, retries and network waits are capped.
 
 ## Development

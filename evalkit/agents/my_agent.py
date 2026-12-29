@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -12,8 +14,9 @@ from google.genai import client as genai_client
 from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from evalkit.agents import shop
 from evalkit.agents.base import AgentError, AgentOutput, ToolCall
-from evalkit.agents.shop import POLICIES, TOOLS, ToolError, run_tool
+from evalkit.agents.shop import TOOLS, ToolError, run_tool
 
 API_URL = "https://generativelanguage.googleapis.com/"
 MODEL = "gemini-3.5-flash-lite"
@@ -23,6 +26,11 @@ MAX_TURNS = 6
 MAX_TOOL_CALLS = 10
 TIMEOUT_MS = 30_000  # Longest single wait on the network, not a limit on the whole request.
 MAX_ATTEMPTS = 3
+MAX_RETRY_WAIT_SECONDS = 60.0
+RETRY_CODES = {408, 429, 500, 502, 503, 504}
+
+# Everything that shapes the agent's behaviour: its prompt, limits, tools and shop data.
+SOURCES = [Path(__file__), Path(shop.__file__)]
 
 # USD per million tokens on the paid tier, checked 2026-12-29. Thinking is billed as output.
 PRICE_INPUT = 0.30
@@ -46,18 +54,20 @@ class SupportInput(BaseModel):
 
 
 def _version() -> str:
-    """Changes whenever anything that shapes the agent's behaviour changes."""
-    parts = [
-        SYSTEM_PROMPT,
-        TOOLS,
-        POLICIES,
-        THINKING_LEVEL.value,
-        MAX_OUTPUT_TOKENS,
-        MAX_TURNS,
-        MAX_TOOL_CALLS,
-    ]
-    digest = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
-    return f"{MODEL}+{digest[:12]}"
+    """Changes with any edit to the agent or its tools, so two agents never share a version."""
+    digest = hashlib.sha256()
+    for path in SOURCES:
+        digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    return f"{MODEL}+{digest.hexdigest()[:12]}"
+
+
+def _server_delay(error: errors.APIError) -> float:
+    """Seconds the API asked us to wait, from the Retry-After header or the error body."""
+    headers = getattr(error.response, "headers", {})
+    found = re.fullmatch(r"[0-9]{1,6}", headers.get("retry-after", "")) or re.search(
+        r'(?<="retryDelay": ")[0-9]{1,6}(\.[0-9]+)?(?=s")', json.dumps(error.details)
+    )
+    return float(found.group()) if found else 0.0
 
 
 def _config() -> types.GenerateContentConfig:
@@ -84,27 +94,33 @@ def _config() -> types.GenerateContentConfig:
 
 
 class SupportAgent:
-    def __init__(self, api_key: str | None = None, http_client: httpx2.Client | None = None):
+    def __init__(self, api_key: str | None = None, transport: httpx2.BaseTransport | None = None):
         # Only this variable is read, so another Google key on the machine is never used.
         api_key = api_key or os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise AgentError("GEMINI_API_KEY is not set, see the README")
         self.version = _version()
-        self._client = genai.Client(
-            api_key=api_key,
-            enterprise=False,
-            # Environment variables can otherwise turn on a recorder that prints the key.
-            debug_config=genai_client.DebugConfig(client_mode=None),
-            # Fixed address and no redirects, so the key only ever goes to Google.
-            http_options=types.HttpOptions(
-                base_url=API_URL,
-                api_version="v1",
-                client_args={"follow_redirects": False},
-                timeout=TIMEOUT_MS,
-                retry_options=types.HttpRetryOptions(attempts=MAX_ATTEMPTS, max_delay=10.0),
-                httpx_client=http_client,
-            ),
-        )
+        # Fixed address, no redirects, and no proxy or certificate settings from the
+        # environment, so the key only ever goes to Google.
+        try:
+            self._client = genai.Client(
+                api_key=api_key,
+                enterprise=False,
+                # Environment variables can otherwise turn on a recorder that prints the key.
+                debug_config=genai_client.DebugConfig(client_mode=None),
+                http_options=types.HttpOptions(
+                    base_url=API_URL,
+                    api_version="v1",
+                    timeout=TIMEOUT_MS,
+                    # Retries happen in _generate, where they can be counted.
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                    httpx_client=httpx2.Client(
+                        transport=transport, trust_env=False, follow_redirects=False
+                    ),
+                ),
+            )
+        except (ImportError, OSError, ValueError):
+            raise AgentError("could not set up the Gemini client on this computer") from None
 
     def run(self, case_input: dict[str, Any]) -> AgentOutput:
         try:
@@ -113,21 +129,29 @@ class SupportAgent:
             raise AgentError("the case input is not valid for the support agent") from None
 
         output = AgentOutput(final_answer="")
-        history = [types.Content(role="user", parts=[types.Part(text=request.message)])]
         started = time.perf_counter()
+        try:
+            output.final_answer = self._answer(request, output)
+        except AgentError as error:
+            error.output = output
+            raise
+        finally:
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            output.latency_ms = max(0, elapsed_ms - output.retry_wait_ms)
+        return output
 
+    def _answer(self, request: SupportInput, output: AgentOutput) -> str:
+        """Talk to the model until it answers, recording each step in output."""
+        history = [types.Content(role="user", parts=[types.Part(text=request.message)])]
         for _ in range(MAX_TURNS):
             content = self._ask(history, output)
             parts = content.parts or []
             calls = [part.function_call for part in parts if part.function_call]
             if not calls:
-                output.final_answer = "".join(
-                    part.text for part in parts if part.text and not part.thought
-                ).strip()
-                if not output.final_answer:
+                answer = "".join(p.text for p in parts if p.text and not p.thought).strip()
+                if not answer:
                     raise AgentError("the model returned an empty answer")
-                output.latency_ms = round((time.perf_counter() - started) * 1000)
-                return output
+                return answer
 
             # The model's turn goes back unchanged: it carries signatures the API checks.
             history.append(content)
@@ -136,21 +160,41 @@ class SupportAgent:
 
         raise AgentError(f"no answer after {MAX_TURNS} turns")
 
+    def _generate(
+        self, history: list[types.Content], output: AgentOutput
+    ) -> types.GenerateContentResponse:
+        """Call the API, trying again after short outages and rate limits."""
+        attempt = 0
+        while True:
+            attempt += 1
+            delay = 2.0 ** (attempt - 1)
+            can_retry = True
+            # Only the error type or status is kept: SDK messages can echo request details.
+            try:
+                return self._client.models.generate_content(
+                    model=MODEL, contents=history, config=_config()
+                )
+            except errors.APIError as error:
+                failure = AgentError(f"the API returned HTTP {error.code}")
+                can_retry = error.code in RETRY_CODES
+                delay = max(delay, _server_delay(error))
+            except httpx2.TimeoutException:
+                failure = AgentError("the API request timed out")
+            except httpx2.HTTPError:
+                failure = AgentError("could not connect to the API")
+            except ValueError:
+                raise AgentError("the API request or reply was not valid") from None
+
+            # Trying again sooner than the API asked would only fail again.
+            if not can_retry or attempt >= MAX_ATTEMPTS or delay > MAX_RETRY_WAIT_SECONDS:
+                raise failure
+            output.retries += 1
+            output.retry_wait_ms += round(delay * 1000)
+            time.sleep(delay)
+
     def _ask(self, history: list[types.Content], output: AgentOutput) -> types.Content:
         """Send the conversation, add up its usage, and return the model's complete turn."""
-        # Only the error type or status is kept: SDK messages can echo request details.
-        try:
-            response = self._client.models.generate_content(
-                model=MODEL, contents=history, config=_config()
-            )
-        except errors.APIError as error:
-            raise AgentError(f"the API returned HTTP {error.code}") from None
-        except httpx2.TimeoutException:
-            raise AgentError("the API request timed out") from None
-        except httpx2.HTTPError:
-            raise AgentError("could not connect to the API") from None
-        except ValueError:
-            raise AgentError("the API request or reply was not valid") from None
+        response = self._generate(history, output)
 
         usage = response.usage_metadata or types.GenerateContentResponseUsageMetadata()
         tokens_in = (usage.prompt_token_count or 0) + (usage.tool_use_prompt_token_count or 0)
@@ -174,11 +218,14 @@ class SupportAgent:
         if len(output.tool_calls) >= MAX_TOOL_CALLS:
             raise AgentError(f"more than {MAX_TOOL_CALLS} tool calls")
         name, arguments = call.name or "", call.args or {}
-        key = "result"
+        record = ToolCall(name, arguments)
+        output.tool_calls.append(record)
+        doc_ids: list[str] = []
         try:
-            result, doc_ids = run_tool(name, arguments, customer_id)
+            record.result, doc_ids = run_tool(name, arguments, customer_id)
+            response = {"result": record.result}
         except ToolError as error:
-            key, result, doc_ids = "error", str(error), []
-        output.tool_calls.append(ToolCall(name, arguments, result))
+            record.error = str(error)
+            response = {"error": record.error}
         output.retrieved_doc_ids += [d for d in doc_ids if d not in output.retrieved_doc_ids]
-        return types.Part.from_function_response(name=name, response={key: result}, id=call.id)
+        return types.Part.from_function_response(name=name, response=response, id=call.id)

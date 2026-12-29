@@ -44,6 +44,13 @@ def test_bad_arguments_and_unknown_tools_are_refused(name, arguments):
         ("refund period", "refunds"),
         ("broken item", "damaged-items"),
         ("order arrived late", "late-delivery"),
+        ("return policy", "refunds"),
+        ("returns", "refunds"),
+        ("How do I get my money back?", "refunds"),
+        ("exchange", "damaged-items"),
+        ("item was damaged", "damaged-items"),
+        ("delayed parcel", "late-delivery"),
+        ("How long do you take to ship?", "shipping"),
     ],
 )
 def test_policy_search_ranks_the_right_document_first(query, doc_id):

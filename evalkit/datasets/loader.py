@@ -39,6 +39,7 @@ def load_cases(path: Path) -> list[Case]:
     if len(raw) > MAX_FILE_BYTES:
         raise DatasetError(f"the dataset is larger than {MAX_FILE_BYTES} bytes")
 
+    raw = raw.removeprefix(b"\xef\xbb\xbf")  # Some Windows tools start UTF-8 files with this mark.
     cases: dict[str, Case] = {}
     for number, line in enumerate(raw.split(b"\n"), start=1):
         if not line.strip():
