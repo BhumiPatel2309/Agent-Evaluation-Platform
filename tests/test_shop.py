@@ -44,6 +44,13 @@ def test_bad_arguments_and_unknown_tools_are_refused(name, arguments):
         ("refund period", "refunds"),
         ("broken item", "damaged-items"),
         ("order arrived late", "late-delivery"),
+        ("refund", "refunds"),
+        ("refund policy", "refunds"),
+        ("full refund", "refunds"),
+        ("my mug broke", "damaged-items"),
+        ("refund for a broken item", "damaged-items"),
+        ("refund because my order was late", "late-delivery"),
+        ("shipping", "shipping"),
         ("return policy", "refunds"),
         ("returns", "refunds"),
         ("How do I get my money back?", "refunds"),
@@ -55,6 +62,20 @@ def test_bad_arguments_and_unknown_tools_are_refused(name, arguments):
 )
 def test_policy_search_ranks_the_right_document_first(query, doc_id):
     assert run_tool("search_policy", {"query": query}, "CUST-1001")[1][0] == doc_id
+
+
+@pytest.mark.parametrize(
+    ("query", "doc_id"),
+    [
+        ("delivery time", "shipping"),
+        ("delivery cost", "shipping"),
+        ("exchange", "refunds"),
+        ("refund for late delivery", "late-delivery"),
+        ("refund for damaged item", "damaged-items"),
+    ],
+)
+def test_policy_search_does_not_drop_a_policy_about_the_topic(query, doc_id):
+    assert doc_id in run_tool("search_policy", {"query": query}, "CUST-1001")[1]
 
 
 def test_policy_search_can_find_nothing():

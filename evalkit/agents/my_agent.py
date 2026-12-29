@@ -27,7 +27,7 @@ MAX_TOOL_CALLS = 10
 TIMEOUT_MS = 30_000  # Longest single wait on the network, not a limit on the whole request.
 MAX_ATTEMPTS = 3
 MAX_RETRY_WAIT_SECONDS = 60.0
-RETRY_CODES = {408, 429, 500, 502, 503, 504}
+RETRY_CODES = {408, 429, 500, 502, 503, 504, 529}
 
 # Everything that shapes the agent's behaviour: its prompt, limits, tools and shop data.
 SOURCES = [Path(__file__), Path(shop.__file__)]

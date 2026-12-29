@@ -23,7 +23,7 @@ POLICIES = {
 # Other words customers use for each policy.
 KEYWORDS = {
     "refunds": "return money back exchange cancel",
-    "damaged-items": "defective cracked smashed exchange replace",
+    "damaged-items": "broke break defective cracked smashed exchange replace",
     "late-delivery": "delayed overdue slow",
     "shipping": "deliver delivery postage price",
 }
@@ -120,8 +120,10 @@ def _lookup_order(args: _LookupOrderArgs, customer_id: str) -> str:
 
 def _search_policy(args: _SearchPolicyArgs) -> tuple[str, list[str]]:
     query = _words(args.query)
+    # A match on a policy's name or keywords counts twice, so a policy about the topic beats
+    # one that only mentions it.
     scores = {
-        doc_id: len(query & _words(f"{doc_id} {text} {KEYWORDS[doc_id]}"))
+        doc_id: len(query & _words(text)) + 2 * len(query & _words(f"{doc_id} {KEYWORDS[doc_id]}"))
         for doc_id, text in POLICIES.items()
     }
     ranked = sorted((d for d in scores if scores[d] > 0), key=lambda d: (-scores[d], d))[:2]

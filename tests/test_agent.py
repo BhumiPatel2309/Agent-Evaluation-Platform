@@ -133,6 +133,7 @@ RETRY_INFO = {"error": {"code": 429, "details": [{"retryDelay": "36.5s"}]}}
     ("status", "error", "headers", "waits"),
     [
         (503, {}, {}, [1, 2]),
+        (529, {}, {}, [1, 2]),
         (429, {}, {"retry-after": "20"}, [20, 20]),
         (429, RETRY_INFO, {}, [36.5, 36.5]),
         (429, {}, {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, [1, 2]),
