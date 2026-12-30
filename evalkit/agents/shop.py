@@ -28,7 +28,7 @@ KEYWORDS = {
     "refunds": "return money back exchange cancel",
     "damaged-items": "broke break defective cracked smashed exchange replace",
     "late-delivery": "delayed overdue slow",
-    "contact": "email phone call talk speak person someone support team complaint",
+    "contact": "email phone call talk speak person someone support team complaint hours open touch",
     "shipping": "deliver delivery postage price",
 }
 
@@ -160,7 +160,9 @@ def _search_policy(args: _SearchPolicyArgs) -> tuple[str, list[str]]:
         doc_id: len(query & _words(text)) + 2 * len(query & _words(f"{doc_id} {KEYWORDS[doc_id]}"))
         for doc_id, text in POLICIES.items()
     }
-    ranked = sorted((d for d in scores if scores[d] > 0), key=lambda d: (-scores[d], d))[:2]
+    found = sorted((d for d in scores if scores[d] > 0), key=lambda d: (-scores[d], d))
+    # Contact details come on top of the two policies, so neither can push the other out.
+    ranked = [d for d in found if d != "contact"][:2] + [d for d in found if d == "contact"]
     return json.dumps([{"doc_id": d, "text": POLICIES[d]} for d in ranked]), ranked
 
 

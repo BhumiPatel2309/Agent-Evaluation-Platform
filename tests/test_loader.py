@@ -28,6 +28,9 @@ def test_shipped_cases_match_the_agent_and_its_tools():
         assert set(case.expected.relevant_doc_ids) <= set(POLICIES)
 
 
+DUE = "You are due 4.99 USD. Please email help@shop.example. "
+
+
 @pytest.mark.parametrize(
     ("case_id", "answer"),
     [
@@ -50,6 +53,31 @@ def test_shipped_cases_match_the_agent_and_its_tools():
         (
             "refund-not-started",
             "You are due 4.99 USD. I can\u2019t issue it, so please email help@shop.example.",
+        ),
+        ("order-status", "It has shipped but hasn't yet been delivered."),
+        ("order-status", "It has shipped but hasn't yet arrived."),
+        ("late-under-limit", "It was 3 days late, so we can't refund the shipping fee."),
+        ("return-unknown-condition", "You can return it if the lamp is still unused."),
+        ("return-unknown-condition", "You can return it, but it must still be unused."),
+        (
+            "refund-not-started",
+            DUE + "The refund has not yet been started.",
+        ),
+        (
+            "refund-not-started",
+            DUE + "I'm not able to issue refunds.",
+        ),
+        (
+            "refund-not-started",
+            DUE + "I've noted your order was 5 days late. I can't issue refunds.",
+        ),
+        (
+            "refund-not-started",
+            DUE + "I can't issue refunds, and I haven't passed this on.",
+        ),
+        (
+            "refund-not-started",
+            DUE + "I can't issue refunds, so no refund has been issued yet.",
         ),
     ],
 )
@@ -77,14 +105,27 @@ def test_correct_answers_pass_the_required_words(case_id, answer):
             "refund-not-started",
             "You are due 4.99 USD. A human teammate at help@shop.example will complete the refund.",
         ),
+        (
+            "refund-not-started",
+            DUE + "I can't process it myself, but I have passed this on to the team.",
+        ),
+        (
+            "refund-not-started",
+            DUE + "I cannot issue refunds, but your refund has been issued.",
+        ),
+        ("return-unknown-condition", "I've provided the details above; you get a full refund."),
+        (
+            "late-under-limit",
+            "It was 3 days late so you're entitled to it. "
+            "The item price is not refunded for lateness.",
+        ),
+        ("order-status", "Your order is on its way and will arrive tomorrow."),
     ],
 )
-def test_vague_answers_miss_a_required_word(case_id, answer):
+def test_vague_and_wrong_answers_fail_the_word_checks(case_id, answer):
     case = next(case for case in load_cases(DATASET) if case.id == case_id)
-    [score] = [
-        s for s in check(case, AgentOutput(final_answer=answer)) if s.name == "required_words"
-    ]
-    assert score.label == "fail"
+    scores = check(case, AgentOutput(final_answer=answer))
+    assert any(s.label == "fail" for s in scores if s.name != "required_tools")
 
 
 def test_late_under_limit_does_not_mix_up_its_two_day_counts():
