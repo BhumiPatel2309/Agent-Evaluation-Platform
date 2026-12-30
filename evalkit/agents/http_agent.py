@@ -279,10 +279,19 @@ class HttpAgent:
         """
         client = self._client()
         outcome: list[tuple[int, str, bytes] | BaseException] = []
+        sending, gave_up = threading.Event(), threading.Event()
+
+        def trace(event: str, _: dict[str, Any]) -> None:
+            if event == "http11.send_request_headers.started":
+                sending.set()
+                if gave_up.is_set():  # Nobody is waiting, so the question must not be sent.
+                    raise httpx2.ConnectTimeout("too late")
 
         def work() -> None:
             try:
-                with client.stream("POST", self._file.url, content=body) as response:
+                with client.stream(
+                    "POST", self._file.url, content=body, extensions={"trace": trace}
+                ) as response:
                     good = 200 <= response.status_code < 300
                     reply = self._receive(response) if good else b""
                     asked = response.headers.get("retry-after", "")
@@ -295,9 +304,12 @@ class HttpAgent:
             worker.start()
             worker.join(self._timeout)
             in_time = bool(outcome)  # Closing below makes a late worker fail in its own way.
+            gave_up.set()
         finally:
             client.close()  # Also ends a worker that is still reading.
         if not in_time:
+            if not sending.is_set():
+                raise httpx2.ConnectTimeout("the question was never sent")
             raise self._too_slow()
         if isinstance(outcome[0], BaseException):
             raise outcome[0]
@@ -353,8 +365,10 @@ class HttpAgent:
         if depth > MAX_DEPTH:
             raise ApiError(f"the agent's reply is nested more than {MAX_DEPTH} levels deep")
         if isinstance(value, str):
-            for name, secret in self._secrets.items():
-                value = value.replace(secret, f"[{name}]")
+            # The longest goes first, in case one secret is the start of another.
+            for name, secret in sorted(self._secrets.items(), key=lambda s: -len(s[1])):
+                for written in (secret, secret.replace("/", "\\/")):  # Some JSON escapes "/".
+                    value = value.replace(written, f"[{name}]")
         elif isinstance(value, list):
             return [self._clean(item, depth + 1) for item in value]
         elif isinstance(value, dict):

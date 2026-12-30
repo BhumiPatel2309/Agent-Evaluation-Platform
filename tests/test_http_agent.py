@@ -195,6 +195,29 @@ def test_the_time_limit_covers_the_whole_reply(tmp_path, start, drip):
             server.shutdown()
 
 
+def test_an_agent_that_cannot_be_reached_in_time_is_not_blamed(tmp_path, monkeypatch):
+    monkeypatch.setattr(http_agent, "MAX_ATTEMPTS", 1)
+    late = []
+
+    def connect_slowly(request):
+        threading.Event().wait(1.3)
+        try:
+            request.extensions["trace"]("http11.send_request_headers.started", {})
+        except httpx2.ConnectTimeout:
+            late.append("not sent")
+            raise
+        return httpx2.Response(200, json={"answer": "Hi"})
+
+    path = tmp_path / "agent.toml"
+    path.write_text(BASE + "timeout_seconds = 1\n")
+    with pytest.raises(ApiError, match="could not connect"):
+        HttpAgent(path, httpx2.MockTransport(connect_slowly)).run({"q": "x"})
+    deadline = time.monotonic() + 3
+    while not late and time.monotonic() < deadline:
+        threading.Event().wait(0.05)
+    assert late == ["not sent"]
+
+
 def test_replies_that_could_break_scoring_or_saving_are_refused(ask):
     deep = []
     for _ in range(60):
@@ -248,6 +271,14 @@ def test_secrets_come_from_the_environment_and_are_not_saved(ask, monkeypatch):
     with pytest.raises(AgentError) as caught:
         ask(header)
     assert SECRET not in str(caught.value)
+
+
+def test_secrets_that_start_alike_are_both_hidden(ask, monkeypatch):
+    monkeypatch.setenv("AGENT_A", "tok")
+    monkeypatch.setenv("AGENT_B", "tok/SECRET")
+    toml = '[headers]\nX-Key = "${AGENT_A}"\nX-Token = "${AGENT_B}"\n'
+    output = ask(toml, {"answer": 'tok tok/SECRET {"k": "tok\\/SECRET"}'})
+    assert output.final_answer == '[AGENT_A] [AGENT_B] {"k": "[AGENT_B]"}'
 
 
 def test_environment_proxies_are_ignored(tmp_path, monkeypatch):
