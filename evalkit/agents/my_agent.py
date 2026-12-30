@@ -78,6 +78,9 @@ def _config() -> types.GenerateContentConfig:
 
 
 class SupportAgent:
+    description = "A customer support assistant for a small online shop."
+    reports_cost = True
+
     def __init__(
         self,
         api_key: str | None = None,

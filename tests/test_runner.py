@@ -16,6 +16,8 @@ CASES = [
 
 class FakeAgent:
     version = "fake"
+    description = "A fake."
+    reports_cost = True
 
     def __init__(self, answer="yes", cost=0.01, error=None, complete=True):
         self.answer, self.cost, self.error, self.complete = answer, cost, error, complete
@@ -91,6 +93,25 @@ def test_nothing_new_starts_once_the_money_is_spent():
     # The judge's spending counts too, and so does a failed answer's.
     assert len(run(FakeAgent(cost=0.1), repeats=5, judge=FakeJudge(cost=0.4))) == 2
     assert len(run(FakeAgent(cost=0.5, error=AgentError("x")), repeats=5)) == 2
+
+
+def test_an_agent_that_never_reports_costs_is_asked_everything():
+    agent = FakeAgent(cost=0.0, complete=False)
+    agent.reports_cost = False
+    assert len(run(agent, repeats=3)) == 9
+    # The judge's costs are still watched.
+    assert len(run(agent, repeats=3, judge=FakeJudge(complete=False))) == 3
+    assert len(run(agent, repeats=3, max_cost=0.5, judge=FakeJudge(cost=0.3))) == 2
+
+
+@pytest.mark.parametrize(("answer", "outcome"), [("yes", "not_scored"), ("no", "fail")])
+def test_unreported_tools_are_never_a_pass(answer, outcome):
+    expected = {"criteria": "x", "answer_contains": ["yes"], "required_tools": ["search"]}
+    agent = FakeAgent()
+    agent.run = lambda _: AgentOutput(final_answer=answer, tools_reported=False)
+    [result] = run(agent, cases=[Case(id="a", input={}, expected=expected)])
+    assert result.outcome == outcome
+    assert result.scores[-1].reason == "the agent does not say which tools it used"
 
 
 def test_unknown_costs_stop_the_run():

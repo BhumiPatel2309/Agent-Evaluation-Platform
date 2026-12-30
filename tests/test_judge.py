@@ -36,7 +36,7 @@ def ask(reply_text, status=200):
         }
         return httpx2.Response(status, json=reply)
 
-    judge = GeminiJudge("test-key-not-real", httpx2.MockTransport(handle))
+    judge = GeminiJudge("A shop assistant.", "test-key-not-real", httpx2.MockTransport(handle))
     return judge.score(CASE, OUTPUT), sent
 
 
@@ -80,6 +80,7 @@ def test_the_answer_is_sent_as_material_and_never_as_instructions():
     assert material["answer"] == OUTPUT.final_answer
     assert material["criteria"] == "Says 30 days."
     assert material["tool_results"][0]["result"] == "30 days"
+    assert (material["agent"], material["input"]) == ("A shop assistant.", {"message": "Refund?"})
     assert "tools" not in body
     assert body["generationConfig"]["responseMimeType"] == "application/json"
     assert judge_module.MODEL in str(request.url) and judge_module.MODEL != AGENT_MODEL
@@ -88,8 +89,8 @@ def test_the_answer_is_sent_as_material_and_never_as_instructions():
 def test_the_request_limit_reaches_the_connection(monkeypatch):
     seen = []
     monkeypatch.setattr(gemini, "RateLimiter", seen.append)
-    for made in (GeminiJudge, SupportAgent):
-        made("test-key-not-real", per_minute=7)
+    GeminiJudge("A shop assistant.", "test-key-not-real", per_minute=7)
+    SupportAgent("test-key-not-real", per_minute=7)
     assert seen == [7, 7]
 
 

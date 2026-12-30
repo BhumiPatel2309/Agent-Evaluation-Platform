@@ -28,6 +28,7 @@ class Usage:
 class AgentOutput(Usage):
     final_answer: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
+    tools_reported: bool = True  # False when the agent did not say which tools it used.
     retrieved_doc_ids: list[str] = field(default_factory=list)
     latency_ms: int = 0  # Leaves out wait_ms.
     trace: list[dict] = field(default_factory=list)
@@ -45,5 +46,7 @@ class ApiError(AgentError):
 
 class Agent(Protocol):
     version: str
+    description: str  # Tells the judge what the agent is for.
+    reports_cost: bool  # False means a spending limit cannot cover this agent.
 
     def run(self, case_input: dict[str, Any]) -> AgentOutput: ...

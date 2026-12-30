@@ -1,0 +1,269 @@
+"""Runs the real connection against a fake transport, and once against a real local server."""
+
+import json
+import sys
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import httpx2
+import pytest
+
+from evalkit import cli
+from evalkit.agents import http_agent
+from evalkit.agents.base import AgentError, ApiError
+from evalkit.agents.http_agent import HttpAgent
+
+EXAMPLES = Path(__file__).parent.parent / "examples"
+BASE = 'name = "bot"\nversion = "1"\ndescription = "A bot."\nurl = "https://bot.example/ask"\n'
+SECRET = "not-a-real-secret"  # noqa: S105
+GZIPPED = httpx2.Response(200, headers={"content-encoding": "gzip"}, stream=httpx2.ByteStream(b""))
+
+
+@pytest.fixture
+def ask(tmp_path, monkeypatch):
+    """Ask an agent described by some TOML, and return its output and the requests it got."""
+    waits = []
+    monkeypatch.setattr(http_agent.time, "sleep", waits.append)
+
+    def go(toml="", *replies, case_input=None, base=BASE):
+        path, sent, left = tmp_path / "agent.toml", [], list(replies or [{"answer": "Hi"}])
+        path.write_text(base + toml, encoding="utf-8")
+
+        def handle(request):
+            sent.append(request)
+            reply = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(reply, Exception):
+                raise reply
+            if not isinstance(reply, httpx2.Response):
+                reply = httpx2.Response(200, json=reply)
+            if reply.is_stream_consumed:  # Real replies arrive unread, so this one has to as well.
+                stream = httpx2.ByteStream(reply.content)
+                reply = httpx2.Response(reply.status_code, headers=reply.headers, stream=stream)
+            return reply
+
+        go.sent, go.waits = sent, waits
+        return HttpAgent(path, httpx2.MockTransport(handle)).run(case_input or {"message": "Hello"})
+
+    return go
+
+
+def test_a_simple_agent_needs_only_an_address(ask):
+    output = ask()
+    [request] = ask.sent
+    assert (request.method, str(request.url)) == ("POST", "https://bot.example/ask")
+    assert json.loads(request.content) == {"message": "Hello"}
+    assert output.final_answer == "Hi"
+    # What the agent did not say is unknown, never zero or none.
+    assert not output.tools_reported and not output.cost_is_complete
+
+
+def test_requests_and_replies_can_have_any_shape(ask):
+    output = ask(
+        """
+        [request]
+        model = "m"
+        messages = [{ role = "user", content = "$message" }, { content = "costs $5" }]
+        [reply]
+        answer = "choices.0.text"
+        tool_calls = "steps"
+        input_tokens = "usage.in"
+        output_tokens = "usage.out"
+        [prices]
+        input = 1
+        output = 2.5
+        """,
+        {
+            "choices": [{"text": " Done "}],
+            "steps": [{"name": "find", "arguments": {"q": 1}, "result": [1], "id": "extra"}],
+            "usage": {"in": 1000, "out": 100},
+        },
+    )
+    assert json.loads(ask.sent[0].content) == {
+        "model": "m",
+        "messages": [{"role": "user", "content": "Hello"}, {"content": "costs $5"}],
+    }
+    assert output.final_answer == "Done" and output.tools_reported
+    assert (output.tool_calls[0].name, output.tool_calls[0].result) == ("find", [1])
+    assert output.cost_usd == pytest.approx(0.00125) and output.cost_is_complete
+
+
+def test_a_missing_cost_or_tool_list_is_unknown(ask):
+    fields = '[reply]\ncost_usd = "cost"\ntool_calls = "tools"\n'
+    output = ask(fields, {"answer": "Hi", "cost": 0.5, "tools": []})
+    assert output.cost_usd == 0.5 and output.cost_is_complete and output.tools_reported
+    output = ask(fields)
+    assert not output.cost_is_complete and not output.tools_reported
+
+
+@pytest.mark.parametrize("cost", ["-1", "NaN", "Infinity", "true", '"1"', "1e300"])
+def test_a_false_cost_cannot_get_around_the_spending_limit(ask, cost):
+    reply = httpx2.Response(200, text=f'{{"answer": "Hi", "cost": {cost}}}')
+    with pytest.raises(ApiError, match="unusable cost_usd"):
+        ask('[reply]\ncost_usd = "cost"\n', reply)
+
+
+@pytest.mark.parametrize(
+    ("reply", "error", "message", "asked"),
+    [
+        (httpx2.Response(500, text="secret details"), AgentError, "crashed", 1),
+        (httpx2.ReadTimeout("x"), AgentError, "no answer within 60 seconds", 1),
+        ({"answer": "  "}, AgentError, "empty answer", 1),
+        (httpx2.Response(401), ApiError, "HTTP 401", 1),
+        (httpx2.Response(502), ApiError, "HTTP 502", 1),
+        (httpx2.Response(503), ApiError, "HTTP 503", 3),
+        (httpx2.ConnectError("x"), ApiError, "could not connect", 3),
+        (httpx2.ReadError("x"), ApiError, "broke", 1),
+        (httpx2.Response(200, text="<html>"), ApiError, "not valid JSON", 1),
+        (httpx2.Response(200, text="[" * 100_000), ApiError, "not valid JSON", 1),
+        ({"text": "Hi"}, ApiError, "nothing at answer", 1),
+        ({"answer": 5}, ApiError, "unusable answer", 1),
+        (httpx2.Response(302, headers={"location": "https://x.example"}), ApiError, "redirects", 1),
+        (GZIPPED, ApiError, "compressed", 1),
+    ],
+)
+def test_failures_are_clear_and_blamed_on_the_right_side(ask, reply, error, message, asked):
+    with pytest.raises(AgentError, match=message) as caught:
+        ask("", reply)
+    # An ApiError is not counted against the agent, and a plain AgentError is.
+    assert type(caught.value) is error and "secret" not in str(caught.value)
+    assert len(ask.sent) == asked and not caught.value.output.cost_is_complete
+
+
+def test_a_busy_agent_is_asked_again_when_it_says_so(ask):
+    output = ask("", httpx2.Response(429, headers={"retry-after": "7"}), {"answer": "Hi"})
+    assert output.final_answer == "Hi" and ask.waits == [7.0] and output.wait_ms == 7000
+    with pytest.raises(ApiError):
+        ask("", httpx2.Response(429, headers={"retry-after": "9999"}))
+    assert len(ask.sent) == 1
+
+
+def test_endless_and_slow_replies_are_cut_off(ask, monkeypatch):
+    class Endless(httpx2.SyncByteStream):
+        sent = 0
+
+        def __iter__(self):
+            while True:
+                self.sent += 1
+                yield b"x" * 1000
+
+    endless = Endless()
+    monkeypatch.setattr(http_agent, "MAX_REPLY_BYTES", 5000)
+    with pytest.raises(ApiError, match="larger than 5000"):
+        ask("", httpx2.Response(200, stream=endless))
+    assert endless.sent == 6
+
+    clock = iter(range(0, 10_000, 40))
+    monkeypatch.setattr(http_agent.time, "perf_counter", lambda: next(clock))
+    with pytest.raises(AgentError, match="no answer within 60 seconds"):
+        ask("", httpx2.Response(200, stream=Endless()))
+
+
+def test_secrets_come_from_the_environment_and_are_not_saved(ask, monkeypatch):
+    header = '[headers]\nAuthorization = "Bearer ${AGENT_KEY}"\n'
+    with pytest.raises(AgentError, match="AGENT_KEY is not set"):
+        ask(header)
+    monkeypatch.setenv("AGENT_KEY", SECRET)
+    output = ask(header, {"answer": f"You sent {SECRET}"})
+    assert ask.sent[0].headers["authorization"] == f"Bearer {SECRET}"
+    assert output.final_answer == "You sent [AGENT_KEY]"
+    monkeypatch.setenv("AGENT_KEY", f"{SECRET}\r\nX-Other: 1")
+    with pytest.raises(AgentError) as caught:
+        ask(header)
+    assert SECRET not in str(caught.value)
+
+
+def test_environment_proxies_are_ignored(tmp_path, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:1")
+    path = tmp_path / "agent.toml"
+    path.write_text(BASE)
+    client = HttpAgent(path)._client
+    assert not client.trust_env and not client.follow_redirects and not client._mounts
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://bot.example/ask",
+        "http://169.254.169.254/latest",
+        "http://localhost.evil.example/",
+        "http://127.0.0.1@evil.example/",
+        "https://user:pass@bot.example/",
+        "file:///etc/passwd",
+        "bot.example",
+        "",
+    ],
+)
+def test_unsafe_addresses_are_refused(ask, url):
+    with pytest.raises(AgentError, match="agent file: url"):
+        ask(base=BASE.replace("https://bot.example/ask", url))
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        '[headers]\nX-Data = "${GEMINI_API_KEY}"',  # A shared file must not collect other keys.
+        '[headers]\nX-Data = "${PATH}"',
+        '[headers]\nAuthorization = "Bearer pasted"',
+        '[headers]\nX-Api-Key = "pasted"',
+        '[headers]\nHost = "other.example"',
+        '[headers]\n"X\\nY" = "1"',
+        'surprise = "x"',
+        "timeout_seconds = 0",
+        "timeout_seconds = inf",
+        "timeout_seconds = nan",
+        "[prices]\ninput = 1\noutput = 1",
+        '[reply]\ninput_tokens = "i"\noutput_tokens = "o"\n[prices]\ninput = -1\noutput = 1',
+        "not toml",
+    ],
+)
+def test_bad_agent_files_are_refused_without_repeating_values(ask, toml):
+    with pytest.raises(AgentError, match="agent file") as caught:
+        ask(toml)
+    assert "pasted" not in str(caught.value)
+
+
+def test_a_question_without_the_wanted_field_is_not_the_agents_fault(ask):
+    with pytest.raises(ApiError, match="no input called topic"):
+        ask('[request]\nq = "$topic"\n')
+    assert ask.sent == []
+
+
+def test_the_version_changes_with_the_agent_file(tmp_path):
+    path, seen = tmp_path / "agent.toml", set()
+    for text in (BASE, BASE.replace('"1"', '"2"'), BASE + "timeout_seconds = 5\n"):
+        path.write_text(text)
+        seen.add(HttpAgent(path).version)
+    assert len(seen) == 3 and all(version.startswith("bot-") for version in seen)
+
+
+def test_the_chat_example_is_valid(monkeypatch):
+    monkeypatch.setenv("AGENT_GEMINI_KEY", SECRET)
+    assert HttpAgent(EXAMPLES / "chat_model.toml").reports_cost
+
+
+def test_a_very_different_agent_works_from_start_to_finish(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    import converter_agent
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), converter_agent.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        text = (EXAMPLES / "converter_agent.toml").read_text()
+        agent = tmp_path / "agent.toml"
+        agent.write_text(text.replace(":8100", f":{server.server_port}"))
+        args = [str(EXAMPLES / "converter.jsonl"), "--agent", str(agent)]
+        code = cli.main(["run", *args, "--db", str(tmp_path / "r.db")])
+        printed = capsys.readouterr()
+        assert code == 0 and "does not report its cost" in printed.err
+        assert "Passed:   4 of 5 (80.0%)" in printed.out and "unknown agent" in printed.out
+        assert "number-in-words (1 of 1)" in printed.out
+        assert cli.main(["run-case", args[0], "miles-to-km", *args[1:]]) == 0
+        out = capsys.readouterr().out
+        assert "  | 10 miles is 16.09 km." in out and "Tool calls (1):" in out
+        assert "Tokens:  unknown" in out and "Cost:    unknown" in out
+    finally:
+        server.shutdown()
+        server.server_close()
+        sys.modules.pop("converter_agent", None)

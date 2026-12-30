@@ -22,7 +22,10 @@ def _one_line(text: str) -> str:
 
 def _cost(usages: list[Usage]) -> str:
     known = all(usage.cost_is_complete for usage in usages)
-    return f"{'' if known else 'at least '}${sum(usage.cost_usd for usage in usages):.6f}"
+    total = sum(usage.cost_usd for usage in usages)
+    if not known and not total:
+        return "unknown"
+    return f"{'' if known else 'at least '}${total:.6f}"
 
 
 def _retries(usages: list[Usage]) -> str:
@@ -36,15 +39,17 @@ def case_report(case_id: str, version: str, output: AgentOutput) -> str:
     answer = [f"  | {line}" for line in output.final_answer.split("\n")]
     lines = [f"Case:    {case_id}", f"Agent:   {version}", "Answer:"]
     lines += answer if output.final_answer else ["  (none)"]
-    lines.append(f"Tool calls ({len(output.tool_calls)}):")
+    count = len(output.tool_calls) if output.tools_reported else "not reported"
+    lines.append(f"Tool calls ({count}):")
+    tokens = f"{output.input_tokens} in, {output.output_tokens} out"
     for call in output.tool_calls:
         failed = f" FAILED: {call.error}" if call.error else ""
         lines.append(f"  {json.dumps(call.name)} {json.dumps(call.arguments)}{failed}")
     lines += [
-        f"Policies found: {', '.join(output.retrieved_doc_ids) or 'none'}",
+        f"Documents found: {', '.join(output.retrieved_doc_ids) or 'none'}",
         f"Latency: {output.latency_ms} ms",
         f"Retries: {len(output.retry_reasons)}, waited {output.wait_ms} ms",
-        f"Tokens:  {output.input_tokens} in, {output.output_tokens} out",
+        f"Tokens:  {tokens if output.input_tokens or output.output_tokens else 'unknown'}",
         f"Cost:    {_cost([output])}",
     ]
     return printable("\n".join(lines))

@@ -43,10 +43,12 @@ def run_case(agent: Agent, judge: Judge | None, case: Case, repeat: int) -> Resu
         outcome = API_ERROR if isinstance(error, ApiError) else FAIL
         return Result(case.id, repeat, outcome, error.output or AgentOutput(), str(error))
     scores = check(case, output)
-    if not scores:
-        outcome = NOT_SCORED
+    labels = {score.label for score in scores}
+    if FAIL in labels:
+        outcome = FAIL
     else:
-        outcome = PASS if all(score.label == "pass" for score in scores) else FAIL
+        # A pass needs at least one check, and every check has to pass.
+        outcome = PASS if labels == {PASS} else NOT_SCORED
     # The outcome is already decided here, so the judge cannot change it.
     judgement = judge.score(case, output) if judge else None
     return Result(case.id, repeat, outcome, output, None, scores, judgement)
@@ -94,7 +96,9 @@ def run_suite(
                     crash = crash or error
                     continue
                 result = future.result()
-                used = [result.output] + ([result.judgement.usage] if result.judgement else [])
+                used = [result.judgement.usage] if result.judgement else []
+                if agent.reports_cost:
+                    used.append(result.output)
                 spent += sum(usage.cost_usd for usage in used)
                 unknown_costs += not all(usage.cost_is_complete for usage in used)
                 yield result

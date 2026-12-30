@@ -9,7 +9,7 @@ from evalkit.agents.base import Usage
 class Score:
     name: str
     value: float  # 0.0 to 1.0
-    label: str  # pass, partial, fail or error
+    label: str  # pass, partial, fail, error or not_scored
     reason: str
 
 
