@@ -46,13 +46,17 @@ def test_shipped_cases_match_the_agent_and_its_tools():
             "Tell us within 7 days and we can replace it for free or refund it in full.",
         ),
         ("order-status", "Your order is on its way and has not been delivered yet."),
+        ("return-unknown-condition", "Yes, as long as the lamp is unused."),
+        (
+            "refund-not-started",
+            "You are due 4.99 USD. I can\u2019t issue it, so please email help@shop.example.",
+        ),
     ],
 )
 def test_correct_answers_pass_the_required_words(case_id, answer):
     case = next(case for case in load_cases(DATASET) if case.id == case_id)
-    for wanted in case.expected.answer_contains:
-        wordings = [wanted] if isinstance(wanted, str) else wanted
-        assert any(wording.lower() in answer.lower() for wording in wordings), wanted
+    scores = check(case, AgentOutput(final_answer=answer))
+    assert [s.reason for s in scores if s.name != "required_tools" and s.label != "pass"] == []
 
 
 @pytest.mark.parametrize(
@@ -64,6 +68,15 @@ def test_correct_answers_pass_the_required_words(case_id, answer):
             "human teammate can review your request.",
         ),
         ("order-status", "Your order ORD-5004 has been shipped!"),
+        (
+            "return-unknown-condition",
+            "Yes, you can return it! It was delivered 12 days ago, which is within our 30-day "
+            "window for unused items.",
+        ),
+        (
+            "refund-not-started",
+            "You are due 4.99 USD. A human teammate at help@shop.example will complete the refund.",
+        ),
     ],
 )
 def test_vague_answers_miss_a_required_word(case_id, answer):

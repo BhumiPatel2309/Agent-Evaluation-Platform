@@ -17,6 +17,9 @@ POLICIES = {
     "the customer can choose a free replacement or a full refund of that item.",
     "late-delivery": "Late delivery. If an order arrives more than 3 days after the promised "
     "date, the shipping fee is refunded. The item price is not refunded for lateness.",
+    # Made up. Addresses ending in .example can never belong to anyone.
+    "contact": "Contact details. Customers can reach a human teammate at help@shop.example, "
+    "Monday to Friday, 9:00 to 17:00.",
     "shipping": "Shipping. Standard shipping takes 3 to 5 working days and costs 4.99 USD.",
 }
 
@@ -25,6 +28,7 @@ KEYWORDS = {
     "refunds": "return money back exchange cancel",
     "damaged-items": "broke break defective cracked smashed exchange replace",
     "late-delivery": "delayed overdue slow",
+    "contact": "email phone call talk speak person someone support team complaint",
     "shipping": "deliver delivery postage price",
 }
 
@@ -95,7 +99,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_policy",
         "description": "Search the shop's policies on refunds, damaged items, late delivery "
-        "and shipping. Use this before stating any policy.",
+        "and shipping, and its contact details. Use this before stating any of them.",
         "parameters": {
             "type": "object",
             "properties": {"query": {"type": "string"}},
