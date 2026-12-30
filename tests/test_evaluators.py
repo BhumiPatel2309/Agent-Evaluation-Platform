@@ -34,6 +34,7 @@ def labels(answer, tool_calls=(), **expected):
         ("order", "Your ORDER number?", True),
         ("order", "Your or\u200bder number?", True),
         ("a.c", "abc", False),
+        ("can't issue", "I can\u2019t issue refunds", True),
         ("30", "_thirty_ days", True),
         ("search_policy", "I use search\\_policy.", True),
         ("search_policy", "I use `search`_policy.", True),
