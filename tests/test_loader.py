@@ -3,10 +3,12 @@ from pathlib import Path
 
 import pytest
 
+from evalkit.agents.base import AgentOutput
 from evalkit.agents.my_agent import SupportInput
 from evalkit.agents.shop import ORDERS, POLICIES, TOOLS
 from evalkit.datasets import loader
 from evalkit.datasets.loader import DatasetError, load_cases
+from evalkit.evaluators.deterministic import check
 
 DATASET = Path(__file__).parent.parent / "datasets" / "support_v1.jsonl"
 GOOD = {"id": "a", "input": {}, "expected": {"criteria": "x"}}
@@ -36,7 +38,7 @@ def test_shipped_cases_match_the_agent_and_its_tools():
         ),
         (
             "late-under-limit",
-            "Your order was three days late, and the fee is only refunded beyond that.",
+            "Your order was three days late, so you are not entitled to the fee back.",
         ),
         ("late-under-limit", "A 3-day delay is within the limit, so the fee is not refunded."),
         (
@@ -51,6 +53,25 @@ def test_correct_answers_pass_the_required_words(case_id, answer):
     for wanted in case.expected.answer_contains:
         wordings = [wanted] if isinstance(wanted, str) else wanted
         assert any(wording.lower() in answer.lower() for wording in wordings), wanted
+
+
+@pytest.mark.parametrize(
+    ("case_id", "answer"),
+    [
+        (
+            "late-under-limit",
+            "The fee is refunded if an order is more than 3 days late. Yours was 3 days late, so a "
+            "human teammate can review your request.",
+        ),
+        ("order-status", "Your order ORD-5004 has been shipped!"),
+    ],
+)
+def test_vague_answers_miss_a_required_word(case_id, answer):
+    case = next(case for case in load_cases(DATASET) if case.id == case_id)
+    [score] = [
+        s for s in check(case, AgentOutput(final_answer=answer)) if s.name == "required_words"
+    ]
+    assert score.label == "fail"
 
 
 def test_late_under_limit_does_not_mix_up_its_two_day_counts():
