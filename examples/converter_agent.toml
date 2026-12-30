@@ -1,0 +1,11 @@
+name = "unit-converter"
+version = "1"  # Change this whenever the agent changes, so runs can be told apart.
+description = "Converts between units of length and weight."
+url = "http://127.0.0.1:8100"
+
+[request]
+question = "$question"  # The "question" field of each test case's input.
+
+[reply]
+answer = "text"
+tool_calls = "steps"

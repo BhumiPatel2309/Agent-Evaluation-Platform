@@ -65,7 +65,10 @@ def check(case: Case, output: AgentOutput) -> list[Score]:
     if expected.answer_excludes:
         found = [w for w in expected.answer_excludes if _contains(answer, w)]
         scores.append(_score("forbidden_words", [f"contains {w}" for w in found]))
-    if expected.required_tools:
+    if expected.required_tools and not output.tools_reported:
+        reason = "the agent does not say which tools it used"
+        scores.append(Score("required_tools", 0.0, "not_scored", reason))
+    elif expected.required_tools:
         worked = {call.name for call in output.tool_calls if call.error is None}
         tried = {call.name for call in output.tool_calls}
         scores.append(

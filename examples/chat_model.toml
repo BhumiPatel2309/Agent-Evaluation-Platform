@@ -1,0 +1,24 @@
+# Any service with an OpenAI-style chat address works like this. This one is Gemini.
+name = "plain-gemini"
+version = "gemini-3.5-flash-lite"
+description = "A general assistant that answers questions about converting units."
+url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+
+[headers]
+Authorization = "Bearer ${AGENT_GEMINI_KEY}"
+
+[request]
+model = "gemini-3.5-flash-lite"
+messages = [
+  { role = "system", content = "Answer in one short sentence. Round to two decimal places." },
+  { role = "user", content = "$question" },
+]
+
+[reply]
+answer = "choices.0.message.content"
+input_tokens = "usage.prompt_tokens"
+output_tokens = "usage.completion_tokens"
+
+[prices]  # USD per million tokens.
+input = 0.30
+output = 2.50

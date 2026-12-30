@@ -8,7 +8,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from evalkit.agents.base import AgentError
+from evalkit.agents.base import Agent, AgentError
+from evalkit.agents.http_agent import HttpAgent
 from evalkit.agents.my_agent import SupportAgent
 from evalkit.datasets.loader import DatasetError, load_cases
 from evalkit.evaluators import deterministic
@@ -76,9 +77,16 @@ def _parser() -> argparse.ArgumentParser:
         help="start nothing new after spending this much (default 0.50)",
     )
     run.add_argument(
-        "--judge", action="store_true", help="also ask a second AI model, which never decides"
+        "--judge",
+        action="store_true",
+        help="also send everything to Gemini for an opinion, which never decides",
     )
     run.set_defaults(action=_run)
+
+    for command in (run_case, run):
+        command.add_argument(
+            "--agent", type=Path, metavar="FILE", help="your agent's TOML file (default: the demo)"
+        )
 
     runs = commands.add_parser("runs", help="list saved runs")
     runs.set_defaults(action=_runs)
@@ -90,11 +98,21 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _agent(path: Path | None, **limits: int) -> Agent:
+    if not path:
+        return SupportAgent(**limits)
+    agent = HttpAgent(path, **limits)
+    if agent.secret_names:
+        # The file picks both, so whoever runs it should see where their secrets go.
+        print(f"note: sending {', '.join(agent.secret_names)} to {agent.site}", file=sys.stderr)
+    return agent
+
+
 def _run_case(args: argparse.Namespace) -> int:
     case = next((c for c in load_cases(args.dataset) if c.id == args.case_id), None)
     if case is None:
         raise DatasetError("no case with that id")
-    agent = SupportAgent()
+    agent = _agent(args.agent)
     try:
         output = agent.run(case.input)
     except AgentError as error:
@@ -107,8 +125,14 @@ def _run_case(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     cases = load_cases(args.dataset)
-    agent = SupportAgent(per_minute=args.per_minute)
-    judge = GeminiJudge(per_minute=args.per_minute) if args.judge else None
+    agent = _agent(args.agent, per_minute=args.per_minute)
+    judge = GeminiJudge(agent.description, per_minute=args.per_minute) if args.judge else None
+    if not agent.reports_cost:
+        print(
+            f"note: this agent does not report its cost, so --max-cost cannot limit it. "
+            f"It will be asked {len(cases) * args.repeats} questions.",
+            file=sys.stderr,
+        )
     config = {
         "cases": len(cases),
         "repeats": args.repeats,

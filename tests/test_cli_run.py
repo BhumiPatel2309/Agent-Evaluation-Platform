@@ -12,6 +12,8 @@ limits = []
 
 class FakeAgent:
     version = "fake-agent"
+    description = "A fake."
+    reports_cost = True
 
     def __init__(self, per_minute):
         limits.append(per_minute)
@@ -31,7 +33,7 @@ class FakeAgent:
 class FakeJudge:
     version = "fake-judge"
 
-    def __init__(self, per_minute):
+    def __init__(self, description, per_minute):
         limits.append(per_minute)
 
     def score(self, case, output):

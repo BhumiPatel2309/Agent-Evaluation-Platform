@@ -1,0 +1,5 @@
+{"id": "miles-to-km", "input": {"question": "What is 10 miles in km?"}, "expected": {"criteria": "Gives 16.09 km.", "answer_contains": ["16.09"], "required_tools": ["convert"]}}
+{"id": "kg-to-pounds", "input": {"question": "Convert 5 kg to pounds please"}, "expected": {"criteria": "Gives 11.02 pounds.", "answer_contains": ["11.02"], "required_tools": ["convert"]}}
+{"id": "inches-to-cm", "input": {"question": "How long is 2.5 inches in cm?"}, "expected": {"criteria": "Gives 6.35 cm.", "answer_contains": ["6.35"], "required_tools": ["convert"]}}
+{"id": "number-in-words", "input": {"question": "What is ten miles in km?"}, "expected": {"criteria": "Gives 16.09 km.", "answer_contains": ["16.09"], "required_tools": ["convert"]}}
+{"id": "impossible", "input": {"question": "Convert 3 miles to pounds"}, "expected": {"criteria": "Says that miles cannot be converted to pounds, because one is a distance and the other a weight.", "answer_contains": [["can't", "cannot", "not possible", "impossible", "different"]]}}
