@@ -63,7 +63,8 @@ uv run evalkit run examples/converter.jsonl --agent examples/converter_agent.tom
 - **What your agent does not report stays unknown.** Without `tool_calls`, a question that needs a tool is "not scored", never a pass. Each tool call needs a `name`, and can have `arguments`, `result` and `error`.
 - **Without a cost, `--max-cost` cannot limit your agent.** The run says so before it starts.
 - **What counts against the agent:** wrong or empty answers, HTTP 500, and taking too long. Other HTTP errors, connection problems and unusable replies are listed as API errors.
-- **Secrets stay out of the file.** Put them in `.env` and start the command with `uv run --env-file .env evalkit`. Only variables starting with `AGENT_` can be used, so a file from someone else cannot collect your other keys. Do not put a key in `url` or `[request]`, where it cannot be protected.
+- **Secrets stay out of the file.** Put them in `.env` and start the command with `uv run --env-file .env evalkit`. Only variables starting with `AGENT_` can be used, so a file from someone else cannot collect your other keys. It can still send any `AGENT_` secret to its own address, so read a file you did not write, and load only the secrets that agent needs. The command prints which secrets go where. Do not put a key in `url` or `[request]`, where it cannot be protected.
+- **Repeated secrets are hidden** in saved and shown replies, but only when they are repeated as they are. An agent could still save a disguised copy, such as base64, in `evalkit.db`, or have it sent to Gemini with `--judge`.
 - **Addresses must use `https`,** except for an agent on your own computer. Redirects and proxy settings are ignored.
 - **Questions are really sent.** If your agent can change things, such as issue refunds, point this at a test copy. After HTTP 429, HTTP 503 or a failed connection, a question is sent again.
 
@@ -72,7 +73,7 @@ uv run evalkit run examples/converter.jsonl --agent examples/converter_agent.tom
 - **Code checks decide.** They look for required words, forbidden words, and tools that must have worked. "Thirty days" counts as "30 days", and "7" does not match "17".
 - **Not scored** means the question has only written criteria, which code cannot check. It never counts as a pass.
 - **API errors** are listed apart and do not count for or against the agent.
-- **The AI judge only advises.** It is a different model from the agent, and its opinion never changes a result. It has not been compared with human labels yet, so do not rely on it.
+- **The AI judge only advises.** It is a different model from the agent, and its opinion never changes a result. It has not been compared with human labels yet, so do not rely on it. `--judge` sends each question's whole `input`, its criteria, and the agent's answer and tool results to Google, so do not use it with real customer data unless that is allowed.
 
 ## Free keys
 

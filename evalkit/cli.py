@@ -77,7 +77,9 @@ def _parser() -> argparse.ArgumentParser:
         help="start nothing new after spending this much (default 0.50)",
     )
     run.add_argument(
-        "--judge", action="store_true", help="also ask a second AI model, which never decides"
+        "--judge",
+        action="store_true",
+        help="also send everything to Gemini for an opinion, which never decides",
     )
     run.set_defaults(action=_run)
 
@@ -97,7 +99,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _agent(path: Path | None, **limits: int) -> Agent:
-    return HttpAgent(path, **limits) if path else SupportAgent(**limits)
+    if not path:
+        return SupportAgent(**limits)
+    agent = HttpAgent(path, **limits)
+    if agent.secret_names:
+        # The file picks both, so whoever runs it should see where their secrets go.
+        print(f"note: sending {', '.join(agent.secret_names)} to {agent.site}", file=sys.stderr)
+    return agent
 
 
 def _run_case(args: argparse.Namespace) -> int:

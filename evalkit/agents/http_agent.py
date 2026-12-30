@@ -195,6 +195,10 @@ class HttpAgent:
         self._tls = httpx2.create_ssl_context(trust_env=False)
         names = {name for value in file.headers.values() for name in SECRET.findall(value)}
         self._secrets = {name: _secret(name) for name in names}
+        # Shown before a run. Only the site, as the rest of an address can hold private details.
+        url = httpx2.URL(file.url)
+        self.site = f"{url.scheme}://{url.netloc.decode()}"
+        self.secret_names = sorted(names)
         self._headers = {
             name: SECRET.sub(lambda match: self._secrets[match[1]], value)
             for name, value in file.headers.items()

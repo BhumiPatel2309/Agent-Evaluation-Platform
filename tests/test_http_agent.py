@@ -273,6 +273,26 @@ def test_secrets_come_from_the_environment_and_are_not_saved(ask, monkeypatch):
     assert SECRET not in str(caught.value)
 
 
+def test_the_user_sees_where_secrets_go_before_anything_is_sent(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_KEY", SECRET)
+    path = tmp_path / "agent.toml"
+    address = BASE.replace("bot.example/ask", "bot.example:8443/ask?private=1")
+    path.write_text(address + '[headers]\nX-Key = "${AGENT_KEY}"\n')
+    seen = []
+    monkeypatch.setattr(HttpAgent, "run", lambda *_: seen.append(capsys.readouterr()) or _hello())
+    questions = str(EXAMPLES / "converter.jsonl")
+    for command in (["run-case", questions, "impossible"], ["run", questions, "--workers", "1"]):
+        seen.clear()
+        db = ["--db", str(tmp_path / "r.db")] if command[0] == "run" else []
+        assert cli.main([*command, "--agent", str(path), *db]) == 0
+        assert "note: sending AGENT_KEY to https://bot.example:8443\n" in seen[0].err
+        assert SECRET not in seen[0].err and "private" not in seen[0].err
+
+
+def _hello():
+    return AgentOutput(final_answer="Hi", cost_is_complete=False)
+
+
 def test_secrets_that_start_alike_are_both_hidden(ask, monkeypatch):
     monkeypatch.setenv("AGENT_A", "tok")
     monkeypatch.setenv("AGENT_B", "tok/SECRET")
