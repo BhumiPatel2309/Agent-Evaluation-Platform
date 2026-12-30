@@ -43,7 +43,7 @@ def case_report(case_id: str, version: str, output: AgentOutput) -> str:
     lines.append(f"Tool calls ({count}):")
     tokens = f"{output.input_tokens} in, {output.output_tokens} out"
     for call in output.tool_calls:
-        failed = f" FAILED: {call.error}" if call.error else ""
+        failed = f" FAILED: {_one_line(call.error)}" if call.error else ""
         lines.append(f"  {json.dumps(call.name)} {json.dumps(call.arguments)}{failed}")
     lines += [
         f"Documents found: {', '.join(output.retrieved_doc_ids) or 'none'}",

@@ -3,16 +3,19 @@
 import json
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 
 import httpx2
 import pytest
 
 from evalkit import cli
 from evalkit.agents import http_agent
-from evalkit.agents.base import AgentError, ApiError
+from evalkit.agents.base import AgentError, AgentOutput, ApiError, ToolCall
 from evalkit.agents.http_agent import HttpAgent
+from evalkit.report import case_report
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 BASE = 'name = "bot"\nversion = "1"\ndescription = "A bot."\nurl = "https://bot.example/ask"\n'
@@ -138,7 +141,7 @@ def test_a_busy_agent_is_asked_again_when_it_says_so(ask):
     assert len(ask.sent) == 1
 
 
-def test_endless_and_slow_replies_are_cut_off(ask, monkeypatch):
+def test_endless_replies_are_cut_off(ask, monkeypatch):
     class Endless(httpx2.SyncByteStream):
         sent = 0
 
@@ -153,10 +156,84 @@ def test_endless_and_slow_replies_are_cut_off(ask, monkeypatch):
         ask("", httpx2.Response(200, stream=endless))
     assert endless.sent == 6
 
-    clock = iter(range(0, 10_000, 40))
-    monkeypatch.setattr(http_agent.time, "perf_counter", lambda: next(clock))
-    with pytest.raises(AgentError, match="no answer within 60 seconds"):
-        ask("", httpx2.Response(200, stream=Endless()))
+
+@pytest.mark.parametrize(
+    ("start", "drip"),
+    [
+        (b"HTTP/1.1 200 OK\r\nX-Slow: ", b"a"),
+        (b"", b"HTTP/1.1 103 Early Hints\r\n\r\n"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n", b" "),
+    ],
+)
+def test_the_time_limit_covers_the_whole_reply(tmp_path, start, drip):
+    dropped = threading.Event()
+
+    class Slow(BaseRequestHandler):
+        def handle(self):
+            self.request.recv(65536)
+            try:
+                self.request.sendall(start)
+                for _ in range(100):
+                    self.request.sendall(drip)
+                    time.sleep(0.1)
+            except OSError:
+                dropped.set()
+
+    with ThreadingTCPServer(("127.0.0.1", 0), Slow) as server:
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        path = tmp_path / "agent.toml"
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        path.write_text(BASE.replace("https://bot.example/ask", url) + "timeout_seconds = 1\n")
+        started = time.monotonic()
+        try:
+            with pytest.raises(AgentError, match="no answer within 1 seconds"):
+                HttpAgent(path).run({"q": "x"})
+            assert time.monotonic() - started < 2
+            assert dropped.wait(3)  # The connection is closed too, not only given up on.
+        finally:
+            server.shutdown()
+
+
+def test_replies_that_could_break_scoring_or_saving_are_refused(ask):
+    deep = []
+    for _ in range(60):
+        deep = [deep]
+    fields = '[reply]\ntool_calls = "tools"\n'
+    with pytest.raises(ApiError, match="nested more than 50"):
+        ask(fields, {"answer": "Hi", "tools": [{"name": "x", "result": deep}]})
+    with pytest.raises(ApiError, match="longer than 50000"):
+        ask("", {"answer": "a" * 50_001})
+
+
+def test_an_empty_tool_error_means_it_worked(ask):
+    call = {"name": "convert", "error": ""}
+    output = ask('[reply]\ntool_calls = "tools"\n', {"answer": "Hi", "tools": [call]})
+    assert output.tool_calls[0].error is None
+
+
+def test_a_tool_error_cannot_fake_report_lines():
+    call = ToolCall("x", {}, error="x\nCost:    $0.000000\nAnswer: FAKE")
+    lines = case_report("a", "v", AgentOutput(tool_calls=[call])).splitlines()
+    assert len([line for line in lines if line.startswith(("Cost:", "Answer:"))]) == 2
+
+
+def test_a_field_can_sit_inside_a_longer_text(ask):
+    ask(
+        '[request]\nq = "Briefly: $message ($n)"\nn = "$n"\n',
+        case_input={"message": "$n?", "n": 2},
+    )
+    assert json.loads(ask.sent[0].content) == {"q": "Briefly: $n? (2)", "n": 2}
+
+
+@pytest.mark.parametrize("echo", ["ab\\/cd+ef", "ab/cd\\u002Bef", "ab/cd+ef"])
+def test_repeated_secrets_are_hidden_however_they_are_written(ask, monkeypatch, echo):
+    monkeypatch.setenv("AGENT_K", "ab/cd+ef")
+    toml = '[headers]\nX-Key = "${AGENT_K}"\n[reply]\ntool_calls = "t"\n'
+    text = f'{{"answer": "{echo}", "t": [{{"name": "x", "arguments": {{"{echo}": ["{echo}"]}}}}]}}'
+    output = ask(toml, httpx2.Response(200, text=text))
+    assert output.final_answer == "[AGENT_K]"
+    assert output.tool_calls[0].arguments == {"[AGENT_K]": ["[AGENT_K]"]}
 
 
 def test_secrets_come_from_the_environment_and_are_not_saved(ask, monkeypatch):
@@ -177,7 +254,7 @@ def test_environment_proxies_are_ignored(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:1")
     path = tmp_path / "agent.toml"
     path.write_text(BASE)
-    client = HttpAgent(path)._client
+    client = HttpAgent(path)._client()
     assert not client.trust_env and not client.follow_redirects and not client._mounts
 
 
@@ -207,6 +284,7 @@ def test_unsafe_addresses_are_refused(ask, url):
         '[headers]\nAuthorization = "Bearer pasted"',
         '[headers]\nX-Api-Key = "pasted"',
         '[headers]\nHost = "other.example"',
+        '[headers]\nX-Title = "caf\u00e9"',
         '[headers]\n"X\\nY" = "1"',
         'surprise = "x"',
         "timeout_seconds = 0",

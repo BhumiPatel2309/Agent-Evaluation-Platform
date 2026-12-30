@@ -52,7 +52,7 @@ uv run evalkit run examples/converter.jsonl --agent examples/converter_agent.tom
 | Setting | Meaning |
 | --- | --- |
 | `name`, `version`, `description`, `url` | Required. The platform cannot see your agent's code, so change `version` whenever the agent changes. The judge reads `description`. |
-| `[request]` | The JSON to send. `"$question"` becomes the `question` field of each case's `input`. Without this section, the whole `input` is sent. |
+| `[request]` | The JSON to send. `$question` becomes the `question` field of each case's `input`, on its own or inside a longer text. Without this section, the whole `input` is sent. |
 | `[reply]` | Where to find `answer`, and if your agent reports them, `tool_calls`, `input_tokens`, `output_tokens` and `cost_usd`. `choices.0.text` means the `text` of the first item in `choices`. |
 | `[prices]` | USD per million `input` and `output` tokens, to work out the cost from the tokens. |
 | `[headers]` | Extra headers. Write secrets as `${AGENT_NAME}`. |
@@ -63,7 +63,7 @@ uv run evalkit run examples/converter.jsonl --agent examples/converter_agent.tom
 - **What your agent does not report stays unknown.** Without `tool_calls`, a question that needs a tool is "not scored", never a pass. Each tool call needs a `name`, and can have `arguments`, `result` and `error`.
 - **Without a cost, `--max-cost` cannot limit your agent.** The run says so before it starts.
 - **What counts against the agent:** wrong or empty answers, HTTP 500, and taking too long. Other HTTP errors, connection problems and unusable replies are listed as API errors.
-- **Secrets stay out of the file.** Put them in `.env`. Only variables starting with `AGENT_` can be used, so a file from someone else cannot collect your other keys. Do not put a key in `url` or `[request]`, where it cannot be protected.
+- **Secrets stay out of the file.** Put them in `.env` and start the command with `uv run --env-file .env evalkit`. Only variables starting with `AGENT_` can be used, so a file from someone else cannot collect your other keys. Do not put a key in `url` or `[request]`, where it cannot be protected.
 - **Addresses must use `https`,** except for an agent on your own computer. Redirects and proxy settings are ignored.
 - **Questions are really sent.** If your agent can change things, such as issue refunds, point this at a test copy. After HTTP 429, HTTP 503 or a failed connection, a question is sent again.
 
